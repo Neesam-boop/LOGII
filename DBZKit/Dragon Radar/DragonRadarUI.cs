@@ -91,6 +91,7 @@ namespace Dragon_Radar
         private ComboBox _stampModeCombo = null!;
         private Button _saveStampButton = null!, _deleteStampButton = null!;
         private ComboBox _savedStampsCombo = null!;
+        private PictureBox _savedStampPreviewBox = null!;
         private sealed record SavedTileStampCell(int Layer, int Cx, int Cy, int AtlasIndex, int Flags);
         private sealed record SavedTileStamp(string Name, int Cols, int Rows, List<SavedTileStampCell> Cells)
         {
@@ -575,6 +576,14 @@ namespace Dragon_Radar
             _deleteStampButton = new Button { Text = "Del", AutoSize = true, Enabled = false, Margin = new Padding(3, 2, 3, 2) };
             tips.SetToolTip(_deleteStampButton, "Delete the selected saved tile stamp.");
             _deleteStampButton.Click += (_, _) => DeleteSelectedSavedStamp();
+            _savedStampPreviewBox = new PictureBox
+            {
+                Width = 48, Height = 48, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(36, 36, 40), SizeMode = PictureBoxSizeMode.Zoom,
+                Margin = new Padding(4, 2, 2, 2), Cursor = Cursors.Hand,
+            };
+            tips.SetToolTip(_savedStampPreviewBox, "Preview of the selected/copied tile stamp. Click to toggle Paste tiles.");
+            _savedStampPreviewBox.Click += (_, _) => { if (_copiedTileStamp != null) _pasteTileStampCheck.Checked = !_pasteTileStampCheck.Checked; };
             LoadSavedTileStamps();
             _pasteTileStampCheck = new CheckBox
             {
@@ -690,7 +699,7 @@ namespace Dragon_Radar
                 _filterLayerTilesCheck,
                 Row(_copyTileStampButton, _pasteTileStampCheck, _saveStampButton),
                 Row(Caption("Stamp"), _stampModeCombo),
-                Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton),
+                Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton, _savedStampPreviewBox),
                 Caption("Tiles from map (Zone / Area)"),
                 _tileSourceCombo);
 
@@ -2547,6 +2556,7 @@ namespace Dragon_Radar
 
             _copiedTileStamp?.Preview?.Dispose();
             _copiedTileStamp = new TileStamp(saved.Cols, saved.Rows, cells, preview);
+            if (_savedStampPreviewBox != null) _savedStampPreviewBox.Image = preview;
             _pasteTileStampCheck.Enabled = true;
             _saveStampButton.Enabled = true;
             _pasteTileStampCheck.Checked = true;
@@ -2559,6 +2569,7 @@ namespace Dragon_Radar
             _savedTileStamps.Remove(saved);
             PersistSavedTileStamps();
             RefreshSavedStampsCombo();
+            if (_savedStampPreviewBox != null && _copiedTileStamp == null) _savedStampPreviewBox.Image = null;
             statusLabel.Text = $"Deleted saved stamp '{saved.Name}'.";
         }
 
@@ -2611,6 +2622,7 @@ namespace Dragon_Radar
 
             _copiedTileStamp?.Preview?.Dispose();
             _copiedTileStamp = new TileStamp(cols, rows, cells, preview);
+            if (_savedStampPreviewBox != null) _savedStampPreviewBox.Image = preview;
             _pasteTileStampCheck.Enabled = true;
             _saveStampButton.Enabled = true;
             _pasteTileStampCheck.Checked = true;
