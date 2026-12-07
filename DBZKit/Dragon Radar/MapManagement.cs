@@ -19,6 +19,7 @@ namespace Dragon_Radar
                 menu.Items.Add("New empty map that looks like this one...", null, (_, _) => NewMap(entry, blank: true));
                 menu.Items.Add("Copy this map (everything on it)...", null, (_, _) => NewMap(entry, blank: false));
                 menu.Items.Add("Copy Weather / Scroll Layer (Rain, Clouds)...", null, (_, _) => CopyWeatherLayerDialog(entry));
+                menu.Items.Add("Import Parallax BG (PNG)...", null, (_, _) => ImportParallaxPngDialog(entry));
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Delete this map...", null, (_, _) => DeleteMap(entry));
                 menu.Show(mapTreeView, e.Location);
@@ -26,6 +27,137 @@ namespace Dragon_Radar
         }
 
 
+
+
+        private void ImportParallaxPngDialog(MapEntry targetEntry)
+        {
+            if (_rom == null || _game == null) return;
+            var targetLayouts = MapLayouts(targetEntry);
+            if (targetLayouts.Count == 0) return;
+
+            using var ofd = new OpenFileDialog
+            {
+                Title = $"Import Parallax BG PNG into {MapLabelFor(targetEntry)}",
+                Filter = "PNG Image|*.png|Image Files|*.png;*.bmp;*.jpg;*.jpeg"
+            };
+            if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+            Bitmap srcBmp;
+            try { srcBmp = new Bitmap(ofd.FileName); }
+            catch (Exception ex) { MessageBox.Show($"Could not open image: {ex.Message}", "Import Parallax BG", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+            using (srcBmp)
+            using (var form = new Form
+            {
+                Text = $"Import Parallax BG to {MapLabelFor(targetEntry)} ({srcBmp.Width}x{srcBmp.Height})",
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10),
+            })
+            {
+                int lay0 = targetLayouts[0];
+                var layerCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+                int firstEmpty = -1;
+                for (int l = 0; l < 4; l++)
+                {
+                    uint p = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(lay0 + 0x14 + l * 4, 4));
+                    string kind = "Empty";
+                    if (p is >= 0x08000000 and < 0x0A000000)
+                    {
+                        int h = BitConverter.ToInt32(_rom.ReadBytesAt((int)(p & 0x01FFFFFF), 4)) & 0x01FFFFFF;
+                        kind = h == _game.Config.ScrollLayerHandler ? "ScrollLayer" : h == _game.Config.TiledLayerHandler ? "Tiled layer" : $"Layer 0x{h:X}";
+                    }
+                    else if (firstEmpty < 0) firstEmpty = l;
+                    layerCombo.Items.Add($"BG{l} ({kind})");
+                }
+                layerCombo.SelectedIndex = firstEmpty >= 0 ? firstEmpty : 3;
+
+                var typeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+                typeCombo.Items.AddRange(new object[] { "Parallax Tiled BG (moves slower than camera)", "Scrolling Weather / Sky (auto-drifts)" });
+                typeCombo.SelectedIndex = 0;
+
+                var paramXBox = new NumericUpDown { Minimum = -32768, Maximum = 32767, Value = 0x7A, Width = 90 };
+                var paramYBox = new NumericUpDown { Minimum = -32768, Maximum = 32767, Value = 0x7A, Width = 90 };
+                typeCombo.SelectedIndexChanged += (_, _) =>
+                {
+                    if (typeCombo.SelectedIndex == 0) { paramXBox.Value = 0x7A; paramYBox.Value = 0x7A; }
+                    else { paramXBox.Value = 256; paramYBox.Value = 0; }
+                };
+
+                var prioBox = new NumericUpDown { Minimum = 0, Maximum = 3, Value = 3, Width = 60 };
+                var blendCheck = new CheckBox { Text = "Alpha blend (semi-transparent)", AutoSize = true };
+                var evaBox = new NumericUpDown { Minimum = 0, Maximum = 16, Value = 12, Width = 55, Enabled = false };
+                var evbBox = new NumericUpDown { Minimum = 0, Maximum = 16, Value = 12, Width = 55, Enabled = false };
+                blendCheck.CheckedChanged += (_, _) => evaBox.Enabled = evbBox.Enabled = blendCheck.Checked;
+
+                var note = new Label
+                {
+                    AutoSize = true, MaximumSize = new Size(380, 0), ForeColor = SystemColors.GrayText,
+                    Text = "Fits/tiles the PNG into a 256x256 layer (max 255 unique 8x8 tiles). Parallax 0x7A ≈ 0.12x camera speed (like Z3A4); 0x400 = 1.0x. Priority 3 = behind map, 0 = in front.",
+                };
+                var ok = new Button { Text = "Import", DialogResult = DialogResult.OK, AutoSize = true };
+                var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+
+                var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Fill };
+                grid.Controls.Add(new Label { Text = "Target slot", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }); grid.Controls.Add(layerCombo);
+                grid.Controls.Add(new Label { Text = "Mode", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }); grid.Controls.Add(typeCombo);
+                grid.Controls.Add(new Label { Text = "Speed / Parallax X, Y", AutoSize = true, Margin = new Padding(3, 7, 8, 3) });
+                var xyRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+                xyRow.Controls.AddRange(new Control[] { paramXBox, paramYBox });
+                grid.Controls.Add(xyRow);
+                grid.Controls.Add(new Label { Text = "Priority (0=front, 3=back)", AutoSize = true, Margin = new Padding(3, 7, 8, 3) }); grid.Controls.Add(prioBox);
+                grid.Controls.Add(blendCheck); grid.SetColumnSpan(blendCheck, 2);
+                grid.Controls.Add(new Label { Text = "Blend EVA / EVB (0–16)", AutoSize = true, Margin = new Padding(3, 7, 8, 3) });
+                var evRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+                evRow.Controls.AddRange(new Control[] { evaBox, evbBox });
+                grid.Controls.Add(evRow);
+                grid.Controls.Add(note); grid.SetColumnSpan(note, 2);
+                var btns = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
+                btns.Controls.AddRange(new Control[] { cancel, ok });
+                grid.Controls.Add(btns); grid.SetColumnSpan(btns, 2);
+                form.Controls.Add(grid);
+                form.AcceptButton = ok; form.CancelButton = cancel;
+
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+
+                try
+                {
+                    using var work = new Bitmap(256, 256, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    using (var wg = Graphics.FromImage(work))
+                    {
+                        wg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                        if (srcBmp.Width <= 256 && srcBmp.Height <= 256)
+                        {
+                            using var brush = new TextureBrush(srcBmp, System.Drawing.Drawing2D.WrapMode.Tile);
+                            wg.FillRectangle(brush, 0, 0, 256, 256);
+                        }
+                        else
+                        {
+                            wg.DrawImage(srcBmp, 0, 0, 256, 256);
+                        }
+                    }
+
+                    Color[] pal = MapRenderer.ReadBGPalette(_rom, _game.Config);
+                    byte[] indexed = ImageImport.ToIndices(work, pal, transparentZero: true);
+                    int dstLayer = layerCombo.SelectedIndex;
+                    bool asScroll = typeCombo.SelectedIndex == 1;
+                    int tilesUsed = 0;
+
+                    foreach (int lay in targetLayouts)
+                        tilesUsed = TilesetTable.ImportParallaxLayer(_rom, _game.Config, lay, dstLayer, indexed, asScroll,
+                            (int)paramXBox.Value, (int)paramYBox.Value, (byte)prioBox.Value, blendCheck.Checked, (byte)evaBox.Value, (byte)evbBox.Value);
+
+                    _tileEditors.Clear();
+                    _dirty = true;
+                    if (ReferenceEquals(_currentEntry, targetEntry))
+                        RefreshMapKeepingPending();
+                    statusLabel.Text = $"Imported parallax PNG ({tilesUsed} unique tiles) into {MapLabelFor(targetEntry)} BG{dstLayer}. Save ROM to keep.";
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Could not import parallax PNG: {ex.Message}", "Import Parallax BG", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
 
         private sealed record ScrollSource(MapEntry Entry, int Layout, int Layer, string Label)
         {

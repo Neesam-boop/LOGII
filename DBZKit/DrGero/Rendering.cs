@@ -1668,7 +1668,8 @@ namespace DrGero.Rendering
             var repeated = new List<Bitmap>();
             Bitmap Repeat(Bitmap chunk, int index)
             {
-                if (!IsScrollLayer(rom, game, mapOffset, index) || (chunk.Width >= width && chunk.Height >= height)) return chunk;
+                if ((!IsScrollLayer(rom, game, mapOffset, index) && !IsParallaxTiledLayer(rom, game, mapOffset, index))
+                    || (chunk.Width >= width && chunk.Height >= height)) return chunk;
                 var filled = new Bitmap(width, height);
                 using var fg = Graphics.FromImage(filled);
                 using var brush = new TextureBrush(chunk, WrapMode.Tile);
@@ -1909,6 +1910,20 @@ namespace DrGero.Rendering
             int handler = rom.ReadPointer();
             rom.PopPosition();
             return handler == game.ScrollLayerHandler;
+        }
+
+        private static bool IsParallaxTiledLayer(ROM rom, Game game, int mapOffset, int layer)
+        {
+            rom.PushPosition(mapOffset + 0x14 + layer * 4);
+            int record = rom.ReadPointer();
+            rom.PopPosition();
+            if (record <= 0 || record + 12 > rom.Length) return false;
+            rom.PushPosition(record);
+            int handler = rom.ReadPointer();
+            int px = rom.ReadInt();
+            int py = rom.ReadInt();
+            rom.PopPosition();
+            return handler == game.TiledLayerHandler && (px != 0x400 || py != 0x400);
         }
 
         /// <summary>

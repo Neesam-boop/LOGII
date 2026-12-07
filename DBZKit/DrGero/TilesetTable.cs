@@ -167,6 +167,156 @@ namespace DrGero.Rendering
         }
 
 
+
+        /// <summary>
+        /// Imports a 256x256 (or smaller, tiled/padded to 256x256) 8bpp indexed image as custom tiles
+        /// in a static 1-strip tile sequence (+0x0C/+0x10) and attaches it to <paramref name="dstLayer"/>
+        /// as either a parallax TiledLayer (0x56A1) or a drifting ScrollLayer (0x4FCD).
+        /// </summary>
+        public static int ImportParallaxLayer(
+            ROM rom, Config.Game game, int dstLayout, int dstLayer,
+            byte[] indexed256x256, bool asScrollLayer, int paramX, int paramY, byte priority, bool alphaBlend, byte eva, byte evb)
+        {
+            if (dstLayer is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(dstLayer));
+            if (indexed256x256.Length != 256 * 256)
+                throw new ArgumentException("Expected 256x256 indexed pixel array.", nameof(indexed256x256));
+
+            // Deduplicate non-blank 8x8 tiles (up to 255 unique tiles per sequence)
+            var tileList = new List<byte[]>();
+            var tileToIdx = new Dictionary<string, int>();
+            ushort[] mapEntries = new ushort[32 * 32];
+
+            for (int ty = 0; ty < 32; ty++)
+            {
+                for (int tx = 0; tx < 32; tx++)
+                {
+                    byte[] block = new byte[64];
+                    bool anyOpaque = false;
+                    for (int py = 0; py < 8; py++)
+                    {
+                        for (int px = 0; px < 8; px++)
+                        {
+                            byte idx = indexed256x256[(ty * 8 + py) * 256 + (tx * 8 + px)];
+                            block[py * 8 + px] = idx;
+                            if (idx != 0) anyOpaque = true;
+                        }
+                    }
+                    if (!anyOpaque)
+                    {
+                        mapEntries[ty * 32 + tx] = 0;
+                        continue;
+                    }
+
+                    string key = Convert.ToHexString(block);
+                    if (!tileToIdx.TryGetValue(key, out int localIdx))
+                    {
+                        if (tileList.Count >= 255)
+                            throw new InvalidOperationException("This 256x256 PNG has more than 255 unique 8x8 tiles. Simplify or repeat parts of the background so it uses at most 255 unique tiles.");
+                        localIdx = tileList.Count;
+                        tileToIdx[key] = localIdx;
+                        tileList.Add(block);
+                    }
+                    mapEntries[ty * 32 + tx] = (ushort)(localIdx + 1); // +1 temporary, shifted by vramOffset below
+                }
+            }
+
+            if (tileList.Count == 0)
+                throw new InvalidOperationException("The PNG has no non-transparent pixels.");
+
+            int staticCount = ReadAtlasIndices(rom, dstLayout).Length;
+            int needed = tileList.Count;
+            int vramOffset = Math.Max(staticCount, 896 - needed);
+            if (vramOffset < staticCount)
+                throw new InvalidOperationException($"Not enough free VRAM tile slots (map has {staticCount} static tiles, PNG needs {needed} unique tiles, max 896).");
+
+            // Pack all unique 8x8 tiles into one JCALG1-literal strip (DecompressUnknownHeader: 4-byte size + stream)
+            byte[] rawTiles = new byte[needed * 64];
+            for (int i = 0; i < needed; i++)
+                Buffer.BlockCopy(tileList[i], 0, rawTiles, i * 64, 64);
+
+            byte[] stream = Engine.FrameImport.CompressLiteral(rawTiles);
+            byte[] stripBlob = new byte[4 + stream.Length];
+            BitConverter.GetBytes(rawTiles.Length).CopyTo(stripBlob, 0);
+            stream.CopyTo(stripBlob, 4);
+            int stripAddr = rom.AllocateFreeSpace(stripBlob.Length);
+            rom.WriteBytesAt(stripAddr, stripBlob);
+
+            // Sequence struct: u8 strips=1, u8 frames=needed, u16 vramOffset, u32 stripPtr
+            byte[] seqStruct = new byte[8];
+            seqStruct[0] = 1;
+            seqStruct[1] = (byte)needed;
+            BitConverter.GetBytes((ushort)vramOffset).CopyTo(seqStruct, 2);
+            BitConverter.GetBytes(0x08000000 | stripAddr).CopyTo(seqStruct, 4);
+            int seqAddr = rom.AllocateFreeSpace(seqStruct.Length);
+            rom.WriteBytesAt(seqAddr, seqStruct);
+
+            // Append to layout's +0x0C / +0x10 animated-sequence pointer list
+            rom.PushPosition(dstLayout + 0x0C);
+            int oldSeqCount = rom.ReadInt();
+            int oldSeqList = rom.ReadPointer();
+            rom.PopPosition();
+            var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
+            seqPtrs.AddRange(BitConverter.GetBytes(0x08000000 | seqAddr));
+            int newSeqList = rom.AllocateFreeSpace(seqPtrs.Count);
+            rom.WriteBytesAt(newSeqList, seqPtrs.ToArray());
+            rom.PatchInt32(dstLayout + 0x0C, oldSeqCount + 1);
+            rom.PatchInt32(dstLayout + 0x10, 0x08000000 | newSeqList);
+
+            // Build 32x32 tilemap resource (format 0 stored)
+            byte[] tilemap = new byte[2048];
+            for (int i = 0; i < mapEntries.Length; i++)
+            {
+                ushort entry = mapEntries[i] == 0 ? (ushort)0 : (ushort)(vramOffset + (mapEntries[i] - 1));
+                tilemap[i * 2] = (byte)(entry & 0xFF);
+                tilemap[i * 2 + 1] = (byte)(entry >> 8);
+            }
+            byte[] mapBlob = new byte[8 + tilemap.Length];
+            BitConverter.GetBytes(0).CopyTo(mapBlob, 0);
+            BitConverter.GetBytes(tilemap.Length).CopyTo(mapBlob, 4);
+            tilemap.CopyTo(mapBlob, 8);
+            int tilemapAddr = rom.AllocateFreeSpace(mapBlob.Length);
+            rom.WriteBytesAt(tilemapAddr, mapBlob);
+
+            int layerAddr;
+            if (asScrollLayer)
+            {
+                if (game.ScrollLayerHandler == 0)
+                    throw new InvalidOperationException("ScrollLayerHandler is not configured for this ROM.");
+                byte[] rec = new byte[32];
+                BitConverter.GetBytes(0x08000000 | game.ScrollLayerHandler).CopyTo(rec, 0);
+                BitConverter.GetBytes(paramX).CopyTo(rec, 0x14);
+                BitConverter.GetBytes(paramY).CopyTo(rec, 0x18);
+                BitConverter.GetBytes(0x08000000 | tilemapAddr).CopyTo(rec, 0x1C);
+                layerAddr = rom.AllocateFreeSpace(rec.Length);
+                rom.WriteBytesAt(layerAddr, rec);
+            }
+            else
+            {
+                byte[] rec = new byte[0x1C];
+                BitConverter.GetBytes(0x08000000 | game.TiledLayerHandler).CopyTo(rec, 0);
+                BitConverter.GetBytes(paramX).CopyTo(rec, 4);
+                BitConverter.GetBytes(paramY).CopyTo(rec, 8);
+                rec[20] = 1; // numCols
+                rec[21] = 1; // numRows
+                BitConverter.GetBytes(0x08000000 | tilemapAddr).CopyTo(rec, 0x18);
+                layerAddr = rom.AllocateFreeSpace(rec.Length);
+                rom.WriteBytesAt(layerAddr, rec);
+            }
+
+            rom.PatchInt32(dstLayout + 0x14 + dstLayer * 4, 0x08000000 | layerAddr);
+            rom.PatchByte(dstLayout + 4 + dstLayer, priority);
+
+            if (alphaBlend)
+            {
+                int t1 = 1 << dstLayer;
+                int t2 = 0x1F & ~t1;
+                ushort bldCnt = (ushort)(t1 | (1 << 6) | (t2 << 8));
+                rom.WriteBytesAt(dstLayout, new byte[] { (byte)(bldCnt & 0xFF), (byte)(bldCnt >> 8), eva, evb });
+            }
+
+            return needed;
+        }
+
         // Animated tile sequences (map +0xC count, +0x10 pointer array) are uploaded at their own
         // vramOffset..vramOffset+frames-1 tile ids -- see MapRenderer.DrawTileset.
         private static bool SlotIsInAnimatedRange(ROM rom, int mapOffset, int slot)
