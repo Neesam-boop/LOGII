@@ -1,3 +1,4 @@
+using System.Drawing;
 using DrGero.IO;
 
 namespace DrGero.Rendering
@@ -163,6 +164,216 @@ namespace DrGero.Rendering
                     srcBlend[3], // EVB
                 ];
                 rom.WriteBytesAt(dstLayout, dstBlend);
+            }
+        }
+
+
+        /// <summary>
+        /// Ensures BG layer <paramref name="layerIndex"/> (0..3) on <paramref name="mapOffset"/> is a TiledLayer
+        /// with at least <paramref name="needCols"/> x <paramref name="needRows"/> chunks (256x256 px each),
+        /// preserving any existing chunks. Returns the layer's ROM file offset.
+        /// </summary>
+        public static int EnsureLayerGrid(ROM rom, Config.Game game, int mapOffset, int layerIndex, int needCols, int needRows)
+        {
+            if (layerIndex is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(layerIndex));
+            needCols = Math.Clamp(needCols, 1, 8);
+            needRows = Math.Clamp(needRows, 1, 8);
+
+            rom.PushPosition(mapOffset + 0x14 + layerIndex * 4);
+            int layerAddr = rom.ReadPointer();
+            rom.PopPosition();
+
+            byte[] header = new byte[0x18];
+            int oldCols = 0, oldRows = 0;
+            uint[] oldChunks = Array.Empty<uint>();
+
+            if (layerAddr > 0 && layerAddr + 0x18 <= rom.Length)
+            {
+                byte[] existing = rom.ReadBytesAt(layerAddr, 0x18);
+                int handler = BitConverter.ToInt32(existing, 0) & 0x01FFFFFF;
+                if (handler == game.TiledLayerHandler)
+                {
+                    oldCols = existing[20];
+                    oldRows = existing[21];
+                    if (oldCols >= needCols && oldRows >= needRows)
+                        return layerAddr;
+
+                    Array.Copy(existing, header, 0x18);
+                    if (oldCols > 0 && oldRows > 0 && layerAddr + 0x18 + oldCols * oldRows * 4 <= rom.Length)
+                    {
+                        oldChunks = new uint[oldCols * oldRows];
+                        for (int i = 0; i < oldChunks.Length; i++)
+                            oldChunks[i] = BitConverter.ToUInt32(rom.ReadBytesAt(layerAddr + 0x18 + i * 4, 4));
+                    }
+                }
+            }
+
+            if (BitConverter.ToInt32(header, 0) == 0)
+            {
+                BitConverter.GetBytes(0x08000000 | game.TiledLayerHandler).CopyTo(header, 0);
+                BitConverter.GetBytes(0x0400).CopyTo(header, 4);
+                BitConverter.GetBytes(0x0400).CopyTo(header, 8);
+            }
+            header[20] = (byte)Math.Max(oldCols, needCols);
+            header[21] = (byte)Math.Max(oldRows, needRows);
+            int finalCols = header[20], finalRows = header[21];
+
+            byte[] layerBytes = new byte[0x18 + finalCols * finalRows * 4];
+            Array.Copy(header, layerBytes, 0x18);
+            for (int r = 0; r < oldRows; r++)
+                for (int c = 0; c < oldCols; c++)
+                    BitConverter.GetBytes(oldChunks[r * oldCols + c]).CopyTo(layerBytes, 0x18 + (r * finalCols + c) * 4);
+
+            int newLayerAddr = rom.AllocateFreeSpace(layerBytes.Length);
+            rom.WriteBytesAt(newLayerAddr, layerBytes);
+            rom.PatchInt32(mapOffset + 0x14 + layerIndex * 4, 0x08000000 | newLayerAddr);
+            return newLayerAddr;
+        }
+
+        /// <summary>
+        /// Fast matcher from 8x8 RGBA blocks to the ROM's shared Tile Atlas (including Flip X / Flip Y / Flip XY).
+        /// </summary>
+        public sealed class AtlasTileMatcher
+        {
+            private readonly record struct TileEntry(int AtlasIndex, int Flags, byte[] Pixels64, int AvgR, int AvgG, int AvgB);
+            private readonly Dictionary<ulong, (int AtlasIndex, int Flags)> _exact = new();
+            private readonly List<TileEntry> _all = new();
+
+            public static AtlasTileMatcher Build(ROM rom, Config.Game game)
+            {
+                var matcher = new AtlasTileMatcher();
+                Color[] pal = MapRenderer.ReadBGPalette(rom, game);
+
+                for (int bank = 0; bank < 256; bank++)
+                {
+                    int ptrPos = game.TileAtlasOffset + bank * 4;
+                    if (ptrPos + 4 > rom.Length) break;
+                    uint ptr = BitConverter.ToUInt32(rom.ReadBytesAt(ptrPos, 4));
+                    if (ptr is < 0x08000000 or >= 0x0A000000) break;
+
+                    byte[] bankData;
+                    try { bankData = JCALG1.Decompress(rom, (int)(ptr & 0x01FFFFFF)); }
+                    catch { continue; }
+
+                    int tileCount = Math.Min(256, bankData.Length / 64);
+                    for (int t = 0; t < tileCount; t++)
+                    {
+                        int atlasIdx = bank * 256 + t;
+                        byte[] baseIdx = new byte[64];
+                        Buffer.BlockCopy(bankData, t * 64, baseIdx, 0, 64);
+
+                        for (int flags = 0; flags <= 3; flags++)
+                        {
+                            bool fx = (flags & 1) != 0, fy = (flags & 2) != 0;
+                            byte[] oriented = new byte[64];
+                            int sr = 0, sg = 0, sb = 0, opaque = 0;
+                            for (int y = 0; y < 8; y++)
+                            {
+                                int sy = fy ? 7 - y : y;
+                                for (int x = 0; x < 8; x++)
+                                {
+                                    int sx = fx ? 7 - x : x;
+                                    byte idx = baseIdx[sy * 8 + sx];
+                                    oriented[y * 8 + x] = idx;
+                                    if (idx != 0)
+                                    {
+                                        Color c = pal[idx];
+                                        sr += c.R; sg += c.G; sb += c.B;
+                                        opaque++;
+                                    }
+                                }
+                            }
+                            ulong h = Hash64(oriented);
+                            int oamFlags = (fx ? (1 << 10) : 0) | (fy ? (1 << 11) : 0);
+                            matcher._exact.TryAdd(h, (atlasIdx, oamFlags));
+                            if (flags == 0 && opaque > 0)
+                            {
+                                // Store unflipped + oriented variants for nearest-color fallback
+                                matcher._all.Add(new TileEntry(atlasIdx, oamFlags, oriented, sr / opaque, sg / opaque, sb / opaque));
+                            }
+                            else if (flags != 0 && opaque > 0)
+                            {
+                                matcher._all.Add(new TileEntry(atlasIdx, oamFlags, oriented, sr / opaque, sg / opaque, sb / opaque));
+                            }
+                        }
+                    }
+                }
+                matcher._palette = pal;
+                return matcher;
+            }
+
+            private Color[] _palette = Array.Empty<Color>();
+
+            private static ulong Hash64(byte[] px)
+            {
+                ulong h = 14695981039346656037UL;
+                for (int i = 0; i < 64; i++)
+                {
+                    h ^= px[i];
+                    h *= 1099511628211UL;
+                }
+                return h;
+            }
+
+            public (int AtlasIndex, int Flags) Match(byte[] blockIndexed, int avgR, int avgG, int avgB)
+            {
+                if (_exact.TryGetValue(Hash64(blockIndexed), out var exact))
+                    return exact;
+
+                // Filter to top candidates by average RGB, then score exact 8x8 pixel distance.
+                int bestAtlas = 0, bestFlags = 0;
+                long bestScore = long.MaxValue;
+                foreach (var entry in _all)
+                {
+                    int dr = entry.AvgR - avgR, dg = entry.AvgG - avgG, db = entry.AvgB - avgB;
+                    if (dr * dr + dg * dg + db * db > 2500) continue; // coarse prefilter
+
+                    long score = 0;
+                    for (int i = 0; i < 64; i++)
+                    {
+                        byte a = blockIndexed[i], b = entry.Pixels64[i];
+                        if (a == b) continue;
+                        if ((a == 0) != (b == 0)) { score += 200000; continue; }
+                        Color ca = _palette[a], cb = _palette[b];
+                        int r = ca.R - cb.R, g = ca.G - cb.G, bl = ca.B - cb.B;
+                        score += r * r + g * g + bl * bl;
+                        if (score >= bestScore) break;
+                    }
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestAtlas = entry.AtlasIndex;
+                        bestFlags = entry.Flags;
+                        if (score == 0) break;
+                    }
+                }
+
+                // Fallback without coarse filter if nothing was within 50 RGB units
+                if (bestScore == long.MaxValue && _all.Count > 0)
+                {
+                    foreach (var entry in _all)
+                    {
+                        long score = 0;
+                        for (int i = 0; i < 64; i++)
+                        {
+                            byte a = blockIndexed[i], b = entry.Pixels64[i];
+                            if (a == b) continue;
+                            if ((a == 0) != (b == 0)) { score += 200000; continue; }
+                            Color ca = _palette[a], cb = _palette[b];
+                            int r = ca.R - cb.R, g = ca.G - cb.G, bl = ca.B - cb.B;
+                            score += r * r + g * g + bl * bl;
+                            if (score >= bestScore) break;
+                        }
+                        if (score < bestScore)
+                        {
+                            bestScore = score;
+                            bestAtlas = entry.AtlasIndex;
+                            bestFlags = entry.Flags;
+                        }
+                    }
+                }
+
+                return (bestAtlas, bestFlags);
             }
         }
 

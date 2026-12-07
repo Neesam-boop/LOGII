@@ -94,7 +94,12 @@ namespace Dragon_Radar
         private sealed record SavedTileStampCell(int Layer, int Cx, int Cy, int AtlasIndex, int Flags);
         private sealed record SavedTileStamp(string Name, int Cols, int Rows, List<SavedTileStampCell> Cells)
         {
-            public override string ToString() => $"{Name} ({Cols}x{Rows})";
+            public string LayerSummary()
+            {
+                var layers = Cells.Select(c => c.Layer).Distinct().OrderBy(l => l).Select(l => $"BG{l}");
+                return string.Join("+", layers);
+            }
+            public override string ToString() => $"{Name} ({Cols}x{Rows}, {LayerSummary()})";
         }
         private List<SavedTileStamp> _savedTileStamps = new();
         private bool _copyingTileStamp;
@@ -724,7 +729,10 @@ namespace Dragon_Radar
                 layerBoxes,
                 Row(_isolateLayerButton),
                 Row(_showGridCheck, _snapGridCheck)));
-            lower.Controls.Add(Group("History / Map", Row(_undoButton, _redoButton, mapProps)));
+            var importPngBtn = new Button { Text = "Import PNG...", AutoSize = true };
+            tips.SetToolTip(importPngBtn, "Import a PNG image and assign its tiles to BG0–BG3 on this map.");
+            importPngBtn.Click += (_, _) => { if (_currentEntry != null) ImportMapPngDialog(_currentEntry); };
+            lower.Controls.Add(Group("History / Map", Row(_undoButton, _redoButton, mapProps, importPngBtn)));
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(4) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -2499,7 +2507,7 @@ namespace Dragon_Radar
             _savedTileStamps.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             PersistSavedTileStamps();
             RefreshSavedStampsCombo(name);
-            statusLabel.Text = $"Saved tile stamp '{name}' ({_copiedTileStamp.Cols}x{_copiedTileStamp.Rows}).";
+            statusLabel.Text = $"Saved tile stamp '{name}' ({_copiedTileStamp.Cols}x{_copiedTileStamp.Rows}, {string.Join("+", cells.Select(c => c.Layer).Distinct().OrderBy(l => l).Select(l => $"BG{l}"))}).";
         }
 
         private void LoadSelectedSavedStamp()
@@ -2545,7 +2553,7 @@ namespace Dragon_Radar
             _pasteTileStampCheck.Enabled = true;
             _saveStampButton.Enabled = true;
             _pasteTileStampCheck.Checked = true;
-            statusLabel.Text = $"Loaded stamp '{saved.Name}' ({saved.Cols}x{saved.Rows}) -- click on any map to paste.";
+            statusLabel.Text = $"Loaded stamp '{saved.Name}' ({saved.Cols}x{saved.Rows}, {saved.LayerSummary()}) -- click on any map to paste.";
         }
 
         private void DeleteSelectedSavedStamp()
