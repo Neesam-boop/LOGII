@@ -181,10 +181,28 @@ namespace DrGero.Rendering
             if (indexed256x256.Length != 256 * 256)
                 throw new ArgumentException("Expected 256x256 indexed pixel array.", nameof(indexed256x256));
 
-            // Deduplicate non-blank 8x8 tiles (up to 255 unique tiles per sequence)
+            int staticCount = ReadAtlasIndices(rom, dstLayout).Length;
+            int availableSlots = MaxSlots - staticCount;
+            if (availableSlots < 16)
+                throw new InvalidOperationException($"Not enough free VRAM tile slots on this map (map already uses {staticCount} of {MaxSlots} slots).");
+
+            // Deduplicate non-blank 8x8 tiles (checking Flip X / Flip Y / Flip XY)
             var tileList = new List<byte[]>();
-            var tileToIdx = new Dictionary<string, int>();
-            ushort[] mapEntries = new ushort[32 * 32];
+            var tileToIdx = new Dictionary<string, (int Idx, int Flags)>();
+            var cellTiles = new (int Idx, int Flags)[32 * 32]; // Idx == -1 for blank
+
+            static byte[] Orient(byte[] src, bool fx, bool fy)
+            {
+                if (!fx && !fy) return src;
+                byte[] dst = new byte[64];
+                for (int y = 0; y < 8; y++)
+                {
+                    int sy = fy ? 7 - y : y;
+                    for (int x = 0; x < 8; x++)
+                        dst[y * 8 + x] = src[sy * 8 + (fx ? 7 - x : x)];
+                }
+                return dst;
+            }
 
             for (int ty = 0; ty < 32; ty++)
             {
@@ -203,70 +221,127 @@ namespace DrGero.Rendering
                     }
                     if (!anyOpaque)
                     {
-                        mapEntries[ty * 32 + tx] = 0;
+                        cellTiles[ty * 32 + tx] = (-1, 0);
                         continue;
                     }
 
                     string key = Convert.ToHexString(block);
-                    if (!tileToIdx.TryGetValue(key, out int localIdx))
+                    if (!tileToIdx.TryGetValue(key, out var match))
                     {
-                        if (tileList.Count >= 255)
-                            throw new InvalidOperationException("This 256x256 PNG has more than 255 unique 8x8 tiles. Simplify or repeat parts of the background so it uses at most 255 unique tiles.");
-                        localIdx = tileList.Count;
-                        tileToIdx[key] = localIdx;
+                        int localIdx = tileList.Count;
                         tileList.Add(block);
+                        for (int f = 0; f <= 3; f++)
+                        {
+                            bool fx = (f & 1) != 0, fy = (f & 2) != 0;
+                            int oamFlags = (fx ? (1 << 10) : 0) | (fy ? (1 << 11) : 0);
+                            tileToIdx.TryAdd(Convert.ToHexString(Orient(block, fx, fy)), (localIdx, oamFlags));
+                        }
+                        match = (localIdx, 0);
                     }
-                    mapEntries[ty * 32 + tx] = (ushort)(localIdx + 1); // +1 temporary, shifted by vramOffset below
+                    cellTiles[ty * 32 + tx] = match;
                 }
             }
 
             if (tileList.Count == 0)
                 throw new InvalidOperationException("The PNG has no non-transparent pixels.");
 
-            int staticCount = ReadAtlasIndices(rom, dstLayout).Length;
+            // If unique tiles exceed availableSlots, merge the most visually similar tiles until it fits.
+            if (tileList.Count > availableSlots)
+            {
+                Color[] pal = MapRenderer.ReadBGPalette(rom, game);
+                int[] counts = new int[tileList.Count];
+                for (int i = 0; i < cellTiles.Length; i++)
+                    if (cellTiles[i].Idx >= 0) counts[cellTiles[i].Idx]++;
+
+                // Keep the most frequently used tiles as the palette, remap the rest to nearest kept tile.
+                var keepOrder = Enumerable.Range(0, tileList.Count)
+                    .OrderByDescending(i => counts[i])
+                    .Take(availableSlots)
+                    .ToList();
+                var remap = new int[tileList.Count];
+                var keptTiles = new List<byte[]>(availableSlots);
+                for (int k = 0; k < keepOrder.Count; k++)
+                {
+                    remap[keepOrder[k]] = k;
+                    keptTiles.Add(tileList[keepOrder[k]]);
+                }
+                var keptSet = new HashSet<int>(keepOrder);
+                for (int i = 0; i < tileList.Count; i++)
+                {
+                    if (keptSet.Contains(i)) continue;
+                    byte[] a = tileList[i];
+                    int bestK = 0;
+                    long bestErr = long.MaxValue;
+                    for (int k = 0; k < keptTiles.Count; k++)
+                    {
+                        byte[] b = keptTiles[k];
+                        long err = 0;
+                        for (int p = 0; p < 64; p++)
+                        {
+                            if (a[p] == b[p]) continue;
+                            Color ca = pal[a[p]], cb = pal[b[p]];
+                            int dr = ca.R - cb.R, dg = ca.G - cb.G, db = ca.B - cb.B;
+                            err += dr * dr + dg * dg + db * db;
+                            if (err >= bestErr) break;
+                        }
+                        if (err < bestErr) { bestErr = err; bestK = k; }
+                    }
+                    remap[i] = bestK;
+                }
+                for (int i = 0; i < cellTiles.Length; i++)
+                    if (cellTiles[i].Idx >= 0) cellTiles[i] = (remap[cellTiles[i].Idx], cellTiles[i].Flags);
+                tileList = keptTiles;
+            }
+
             int needed = tileList.Count;
-            int vramOffset = Math.Max(staticCount, 896 - needed);
-            if (vramOffset < staticCount)
-                throw new InvalidOperationException($"Not enough free VRAM tile slots (map has {staticCount} static tiles, PNG needs {needed} unique tiles, max 896).");
+            int vramOffset = MaxSlots - needed;
 
-            // Pack all unique 8x8 tiles into one JCALG1-literal strip (DecompressUnknownHeader: 4-byte size + stream)
-            byte[] rawTiles = new byte[needed * 64];
-            for (int i = 0; i < needed; i++)
-                Buffer.BlockCopy(tileList[i], 0, rawTiles, i * 64, 64);
-
-            byte[] stream = Engine.FrameImport.CompressLiteral(rawTiles);
-            byte[] stripBlob = new byte[4 + stream.Length];
-            BitConverter.GetBytes(rawTiles.Length).CopyTo(stripBlob, 0);
-            stream.CopyTo(stripBlob, 4);
-            int stripAddr = rom.AllocateFreeSpace(stripBlob.Length);
-            rom.WriteBytesAt(stripAddr, stripBlob);
-
-            // Sequence struct: u8 strips=1, u8 frames=needed, u16 vramOffset, u32 stripPtr
-            byte[] seqStruct = new byte[8];
-            seqStruct[0] = 1;
-            seqStruct[1] = (byte)needed;
-            BitConverter.GetBytes((ushort)vramOffset).CopyTo(seqStruct, 2);
-            BitConverter.GetBytes(0x08000000 | stripAddr).CopyTo(seqStruct, 4);
-            int seqAddr = rom.AllocateFreeSpace(seqStruct.Length);
-            rom.WriteBytesAt(seqAddr, seqStruct);
-
-            // Append to layout's +0x0C / +0x10 animated-sequence pointer list
+            // Split into 1-strip sequences of up to 255 tiles each
             rom.PushPosition(dstLayout + 0x0C);
             int oldSeqCount = rom.ReadInt();
             int oldSeqList = rom.ReadPointer();
             rom.PopPosition();
             var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
-            seqPtrs.AddRange(BitConverter.GetBytes(0x08000000 | seqAddr));
+
+            int addedSeqs = 0;
+            for (int start = 0; start < needed; start += 255)
+            {
+                int chunkCount = Math.Min(255, needed - start);
+                byte[] rawTiles = new byte[chunkCount * 64];
+                for (int i = 0; i < chunkCount; i++)
+                    Buffer.BlockCopy(tileList[start + i], 0, rawTiles, i * 64, 64);
+
+                byte[] stream = Engine.FrameImport.CompressLiteral(rawTiles);
+                byte[] stripBlob = new byte[4 + stream.Length];
+                BitConverter.GetBytes(rawTiles.Length).CopyTo(stripBlob, 0);
+                stream.CopyTo(stripBlob, 4);
+                int stripAddr = rom.AllocateFreeSpace(stripBlob.Length);
+                rom.WriteBytesAt(stripAddr, stripBlob);
+
+                byte[] seqStruct = new byte[8];
+                seqStruct[0] = 1;
+                seqStruct[1] = (byte)chunkCount;
+                BitConverter.GetBytes((ushort)(vramOffset + start)).CopyTo(seqStruct, 2);
+                BitConverter.GetBytes(0x08000000 | stripAddr).CopyTo(seqStruct, 4);
+                int seqAddr = rom.AllocateFreeSpace(seqStruct.Length);
+                rom.WriteBytesAt(seqAddr, seqStruct);
+
+                seqPtrs.AddRange(BitConverter.GetBytes(0x08000000 | seqAddr));
+                addedSeqs++;
+            }
+
             int newSeqList = rom.AllocateFreeSpace(seqPtrs.Count);
             rom.WriteBytesAt(newSeqList, seqPtrs.ToArray());
-            rom.PatchInt32(dstLayout + 0x0C, oldSeqCount + 1);
+            rom.PatchInt32(dstLayout + 0x0C, oldSeqCount + addedSeqs);
             rom.PatchInt32(dstLayout + 0x10, 0x08000000 | newSeqList);
 
             // Build 32x32 tilemap resource (format 0 stored)
             byte[] tilemap = new byte[2048];
-            for (int i = 0; i < mapEntries.Length; i++)
+            for (int i = 0; i < cellTiles.Length; i++)
             {
-                ushort entry = mapEntries[i] == 0 ? (ushort)0 : (ushort)(vramOffset + (mapEntries[i] - 1));
+                ushort entry = cellTiles[i].Idx < 0
+                    ? (ushort)0
+                    : (ushort)(((vramOffset + cellTiles[i].Idx) & 0x3FF) | cellTiles[i].Flags);
                 tilemap[i * 2] = (byte)(entry & 0xFF);
                 tilemap[i * 2 + 1] = (byte)(entry >> 8);
             }
