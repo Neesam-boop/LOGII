@@ -85,6 +85,7 @@ namespace Dragon_Radar
         private CheckBox _flipYButton = null!;
         private CheckBox _showGridCheck = null!;
         private CheckBox _showBgTagsCheck = null!;
+        private CheckBox _moveBgBrushCheck = null!;
         private readonly Dictionary<int, int> _tileLayerMasks = new();
         private CheckBox _snapGridCheck = null!;
         private CheckBox _filterLayerTilesCheck = null!;
@@ -495,6 +496,7 @@ namespace Dragon_Radar
             void Paint(Point at)
             {
                 if (_paintCollisionButton.Checked) PaintCollisionAt(at);
+                else if (_moveBgBrushCheck != null && _moveBgBrushCheck.Checked) MoveTilesToLayerAt(at);
                 else PaintTilesAt(at);
             }
 
@@ -555,6 +557,26 @@ namespace Dragon_Radar
             _flipYButton = Check("Flip Y", "Paint the tile mirrored top-bottom");
             _eraseButton = Check("Erase", "Paint blank (tile 0) instead of the selected tile");
             _filterLayerTilesCheck = Check("Only this BG's tiles", "Show only the tiles used in the selected BG layer (BG0–BG3)");
+            _moveBgBrushCheck = new CheckBox
+            {
+                Text = "Move to BG", Appearance = Appearance.Button, AutoSize = true,
+                Margin = new Padding(4, 2, 2, 2),
+            };
+            tips.SetToolTip(_moveBgBrushCheck, "Click/drag on the map to move existing tiles from their current BG layer into the selected Layer (BG0–BG3).");
+            _moveBgBrushCheck.CheckedChanged += (_, _) =>
+            {
+                if (_moveBgBrushCheck.Checked)
+                {
+                    _paintTilesButton.Checked = false;
+                    if (_moveBgBrushCheck != null) _moveBgBrushCheck.Checked = false;
+                    _paintCollisionButton.Checked = false;
+                    _pasteTileStampCheck.Checked = false;
+                    _copyingTileStamp = false;
+                    if (_showBgTagsCheck != null) _showBgTagsCheck.Checked = true;
+                }
+                UpdateStatusLabel();
+                mapPictureBox.Invalidate();
+            };
             _copyTileStampButton = new Button { Text = "Copy tile area...", AutoSize = true, Margin = new Padding(3, 2, 3, 2) };
             tips.SetToolTip(_copyTileStampButton, "Drag a rectangle on any map to copy its tiles (BG0–BG3) as a stamp you can paste onto another map.");
             _copyTileStampButton.Click += (_, _) =>
@@ -672,7 +694,7 @@ namespace Dragon_Radar
             };
             _paintTilesButton.CheckedChanged += (_, _) =>
             {
-                if (_paintTilesButton.Checked) _paintCollisionButton.Checked = false;
+                if (_paintTilesButton.Checked) { _paintCollisionButton.Checked = false; if (_moveBgBrushCheck != null) _moveBgBrushCheck.Checked = false; }
                 // Paint mode owns the tile list selection: no highlight boxes while it's on.
                 if (_paintTilesButton.Checked) _highlightedTileId = null;
                 else RefreshTileHighlightFromList();
@@ -697,7 +719,7 @@ namespace Dragon_Radar
             //   brush controls  ->  the TILE PALETTE (fills the spare height)  ->  collision / view / history.
             // The palette is the old Tiles tab's list, moved here.
             var tilesGroup = Group("Tiles",
-                _paintTilesButton,
+                Row(_paintTilesButton, _moveBgBrushCheck),
                 Row(Caption("Layer"), _paintLayerCombo, Caption("Brush"), _brushSizeCombo),
                 Row(_flipXButton, _flipYButton, _eraseButton),
                 _filterLayerTilesCheck,
@@ -987,6 +1009,71 @@ namespace Dragon_Radar
         // Paints the brush around a map point: N x N cells centred on it, into the chosen layer,
         // and draws them straight onto the displayed bitmap so the stroke shows up live (the full
         // layered/blended re-render happens once when the mouse is released).
+
+        private void MoveTilesToLayerAt(Point p)
+        {
+            if (_rom == null || _game == null || _currentMapBitmap == null || _currentMapOffset <= 0) return;
+            int targetLayer = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
+
+            int needCols = Math.Max(1, (_currentMapBitmap.Width + 255) / 256);
+            int needRows = Math.Max(1, (_currentMapBitmap.Height + 255) / 256);
+            var existingDst = GetTileEditor(targetLayer);
+            if (existingDst == null || existingDst.NumCols < needCols || existingDst.NumRows < needRows)
+            {
+                TilesetTable.EnsureLayerGrid(_rom, _game.Config, _currentMapOffset, targetLayer, needCols, needRows);
+                _tileEditors.Remove(targetLayer);
+                existingDst = GetTileEditor(targetLayer);
+            }
+            if (existingDst == null) return;
+
+            var editors = new TileLayerEditor?[4];
+            for (int l = 0; l < 4; l++) editors[l] = GetTileEditor(l);
+
+            int size = _brushSizeCombo.SelectedIndex + 1;
+            var origin = BrushOrigin(p, size, existingDst.OffX, existingDst.OffY);
+            var dirty = Rectangle.Empty;
+
+            for (int dy = 0; dy < size; dy++)
+            {
+                for (int dx = 0; dx < size; dx++)
+                {
+                    int wx = origin.X + (dx * TileSize), wy = origin.Y + (dy * TileSize);
+                    int srcLayer = -1;
+                    ushort srcVal = 0;
+                    for (int l = 0; l < 4; l++)
+                    {
+                        if (!_layerItems[l].Checked || editors[l] == null) continue;
+                        ushort? v = editors[l]!.GetTile(wx, wy);
+                        if (v.HasValue && (v.Value & 0x3FF) != 0)
+                        {
+                            srcLayer = l;
+                            srcVal = v.Value;
+                            break;
+                        }
+                    }
+                    if (srcLayer < 0 || srcLayer == targetLayer) continue;
+
+                    ushort? dstBefore = existingDst.GetTile(wx, wy);
+                    if (!dstBefore.HasValue) continue;
+                    if (!existingDst.SetTile(wx, wy, srcVal)) continue;
+                    if (!editors[srcLayer]!.SetTile(wx, wy, 0)) continue;
+
+                    _currentStroke.Add(new PaintEdit(false, targetLayer, wx, wy, dstBefore.Value, srcVal));
+                    _currentStroke.Add(new PaintEdit(false, srcLayer, wx, wy, srcVal, 0));
+
+                    var cell = existingDst.CellOrigin(wx, wy);
+                    dirty = dirty.IsEmpty ? new Rectangle(cell, new Size(TileSize, TileSize)) : Rectangle.Union(dirty, new Rectangle(cell, new Size(TileSize, TileSize)));
+                }
+            }
+
+            if (!dirty.IsEmpty)
+            {
+                _dirty = true;
+                mapPictureBox.Invalidate(dirty);
+                UpdateStatusLabelFast();
+            }
+        }
+
         private void PaintTilesAt(Point p)
         {
             if (_rom == null || _currentMapBitmap == null) return;
@@ -1081,6 +1168,7 @@ namespace Dragon_Radar
             }
 
             RerenderMapView();
+            if (_tileSourceMap < 0 && _showBgTagsCheck != null && _showBgTagsCheck.Checked) RefreshTileLayerMasks();
             UpdateStatusLabel();
         }
 
@@ -3894,7 +3982,7 @@ namespace Dragon_Radar
             }
 
             // Paint mode: click and HOLD paints (see PaintStrokeTo); nothing gets selected/dragged.
-            if ((_paintTilesButton.Checked || _paintCollisionButton.Checked) && e.Button == MouseButtons.Left)
+            if ((_paintTilesButton.Checked || _paintCollisionButton.Checked || (_moveBgBrushCheck != null && _moveBgBrushCheck.Checked)) && e.Button == MouseButtons.Left)
             {
                 _highlightedTileId = null; // highlight boxes vanish while brushing
                 mapPictureBox.Capture = true; // keep getting moves if the cursor leaves the map mid-stroke

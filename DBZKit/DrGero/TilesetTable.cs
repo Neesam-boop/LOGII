@@ -393,6 +393,69 @@ namespace DrGero.Rendering
             return needed;
         }
 
+
+        /// <summary>
+        /// Ensures BG layer <paramref name="layerIndex"/> (0..3) on <paramref name="mapOffset"/> is a TiledLayer
+        /// with at least <paramref name="needCols"/> x <paramref name="needRows"/> chunks (256x256 px each),
+        /// preserving any existing chunks. Returns the layer's ROM file offset.
+        /// </summary>
+        public static int EnsureLayerGrid(ROM rom, Config.Game game, int mapOffset, int layerIndex, int needCols, int needRows)
+        {
+            if (layerIndex is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(layerIndex));
+            needCols = Math.Clamp(needCols, 1, 8);
+            needRows = Math.Clamp(needRows, 1, 8);
+
+            rom.PushPosition(mapOffset + 0x14 + layerIndex * 4);
+            int layerAddr = rom.ReadPointer();
+            rom.PopPosition();
+
+            byte[] header = new byte[0x18];
+            int oldCols = 0, oldRows = 0;
+            uint[] oldChunks = Array.Empty<uint>();
+
+            if (layerAddr > 0 && layerAddr + 0x18 <= rom.Length)
+            {
+                byte[] existing = rom.ReadBytesAt(layerAddr, 0x18);
+                int handler = BitConverter.ToInt32(existing, 0) & 0x01FFFFFF;
+                if (handler == game.TiledLayerHandler)
+                {
+                    oldCols = existing[20];
+                    oldRows = existing[21];
+                    if (oldCols >= needCols && oldRows >= needRows)
+                        return layerAddr;
+
+                    Array.Copy(existing, header, 0x18);
+                    if (oldCols > 0 && oldRows > 0 && layerAddr + 0x18 + oldCols * oldRows * 4 <= rom.Length)
+                    {
+                        oldChunks = new uint[oldCols * oldRows];
+                        for (int i = 0; i < oldChunks.Length; i++)
+                            oldChunks[i] = BitConverter.ToUInt32(rom.ReadBytesAt(layerAddr + 0x18 + i * 4, 4));
+                    }
+                }
+            }
+
+            if (BitConverter.ToInt32(header, 0) == 0)
+            {
+                BitConverter.GetBytes(0x08000000 | game.TiledLayerHandler).CopyTo(header, 0);
+                BitConverter.GetBytes(0x0400).CopyTo(header, 4);
+                BitConverter.GetBytes(0x0400).CopyTo(header, 8);
+            }
+            header[20] = (byte)Math.Max(oldCols, needCols);
+            header[21] = (byte)Math.Max(oldRows, needRows);
+            int finalCols = header[20], finalRows = header[21];
+
+            byte[] layerBytes = new byte[0x18 + finalCols * finalRows * 4];
+            Array.Copy(header, layerBytes, 0x18);
+            for (int r = 0; r < oldRows; r++)
+                for (int c = 0; c < oldCols; c++)
+                    BitConverter.GetBytes(oldChunks[r * oldCols + c]).CopyTo(layerBytes, 0x18 + (r * finalCols + c) * 4);
+
+            int newLayerAddr = rom.AllocateFreeSpace(layerBytes.Length);
+            rom.WriteBytesAt(newLayerAddr, layerBytes);
+            rom.PatchInt32(mapOffset + 0x14 + layerIndex * 4, 0x08000000 | newLayerAddr);
+            return newLayerAddr;
+        }
+
         // Animated tile sequences (map +0xC count, +0x10 pointer array) are uploaded at their own
         // vramOffset..vramOffset+frames-1 tile ids -- see MapRenderer.DrawTileset.
         private static bool SlotIsInAnimatedRange(ROM rom, int mapOffset, int slot)
