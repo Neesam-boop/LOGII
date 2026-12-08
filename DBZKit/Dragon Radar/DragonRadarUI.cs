@@ -3721,17 +3721,19 @@ namespace Dragon_Radar
                 int dataPtr;
                 if (IsMainListTrigger(entity))
                 {
-                    _rom.PushPosition(entity.SourceAddress);
-                    int vTable = _rom.ReadPointer();
+                    vTableFull = BitConverter.ToInt32(_rom.ReadBytesAt(entity.SourceAddress, 4));
+                    _rom.PushPosition(entity.SourceAddress + 4);
                     dataPtr = _rom.ReadPointer();
                     _rom.PopPosition();
-                    if (vTable <= 0 || dataPtr <= 0) return;
-                    vTableFull = 0x08000000 | vTable;
+                    if (dataPtr <= 0) return;
                 }
                 else
                 {
-                    dataPtr = entity.SourceAddress;
-                    vTableFull = 0x0800C233;
+                    _rom.PushPosition(entity.SourceAddress);
+                    dataPtr = _rom.ReadPointer();
+                    _rom.PopPosition();
+                    if (dataPtr <= 0) return;
+                    vTableFull = NewTriggerVTable;
                 }
                 byte[] triggerData = _rom.ReadBytesAt(dataPtr, 24);
                 _copiedEntity = new CopiedEntity(entity.Kind, label, entity, TriggerVTable: vTableFull, TriggerData: triggerData);
