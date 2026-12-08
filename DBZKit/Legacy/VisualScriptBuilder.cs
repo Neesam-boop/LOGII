@@ -231,7 +231,7 @@ namespace Legacy
             Controls.Add(_editorHost);
         }
 
-        private static Config.Game AlfeGame() => new()
+        private static DrGero.Config.Game AlfeGame() => new()
         {
             GAME_CODE = "ALFE",
             MapEntriesOffset = 0x409368,
