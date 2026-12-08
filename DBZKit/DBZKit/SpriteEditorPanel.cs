@@ -42,7 +42,33 @@ namespace DBZKit
         // only need 3 PNGs per group. Groups 0-4 are walking/standing poses; the groups an ability reads are +156 (n=5), +364 (n=18), +380 (n=19).
         private readonly ComboBox _fSprite = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
         private readonly NumericUpDown _fX = new() { Minimum = -128, Maximum = 127, Value = 0, Width = 56 }, _fY = new() { Minimum = -128, Maximum = 127, Value = -24, Width = 56 };
-        private readonly ComboBox _fGroup = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+        private readonly ComboBox _fGroup = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280 };
+        private readonly ComboBox _animState = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
+        private readonly NumericUpDown _animIdNum = new() { Minimum = 0, Maximum = 63, Width = 55 };
+        private sealed record EngineAnimState(int Id, string Name) { public override string ToString() => $"{Id} - {Name}"; }
+        private static readonly EngineAnimState[] EngineAnimStates =
+        [
+            new(0, "Stand"), new(1, "Walk"), new(2, "Hurt"), new(3, "Death"), new(4, "Angry pose"),
+            new(5, "Fire Blast"), new(6, "Punch Attack Left"), new(7, "Punch Attack Right"), new(8, "Kick Attack"),
+            new(9, "Transformation"), new(10, "Empty (10)"), new(11, "Pick up item"), new(12, "Flying Pose"),
+            new(13, "Run Pose"), new(14, "Rest Mode"), new(15, "Empty (15)"), new(16, "Special Move Hold A"),
+            new(17, "Game Over pose"), new(18, "Ability pose A"), new(19, "Ability pose B"),
+            new(20, "Flying overworld Pose"), new(21, "Transformation off"),
+            new(27, "Raise Arm / Special (Grp 19)"), new(29, "Absorb / Raise Arm (Grp 19)"),
+            new(30, "NPC Kamehameha (Grp 18)"), new(34, "Ki Blast (Grp 5)"),
+            new(41, "Lock Pose A (Grp 19)"), new(42, "Lock Pose B (Grp 19)"),
+            new(44, "Scatter Shot (Grp 5)"), new(45, "Masenko (Grp 5)"), new(46, "Big Bang (Grp 5)"),
+            new(47, "Burning Attack (Grp 5)"), new(48, "Kamehameha (Grp 18)"),
+            new(49, "Special Beam Cannon (Grp 18)"), new(50, "Sword Blast (Grp 18)"),
+            new(51, "Spirit Bomb (Grp 19)"),
+        ];
+        private static int AnimIdToGroup(int animId) => animId switch
+        {
+            27 or 29 or 41 or 42 or 51 => 19,
+            30 or 48 or 49 or 50 => 18,
+            34 or 44 or 45 or 46 or 47 => 5,
+            _ => animId,
+        };
         private readonly CheckBox _fAuto = new() { Text = "Auto x/y (matches stock)", Checked = true, AutoSize = true, Margin = new Padding(8, 6, 0, 0) };
         private readonly CheckBox _fPad = new() { Text = "Pad smaller PNGs to stock size", Checked = true, AutoSize = true, Margin = new Padding(8, 6, 0, 0) };
         private readonly CheckBox _fMirror = new() { Text = "Right = Left flipped", Checked = true, AutoSize = true, Margin = new Padding(8, 6, 0, 0) };
@@ -182,7 +208,8 @@ namespace DBZKit
         {
             _fGroup.Items.Add(GroupName(0));
             _fGroup.SelectedIndex = 0;
-            _fGroup.Width = 330;
+            _animState.Items.AddRange(EngineAnimStates);
+            _animState.SelectedIndex = 0;
 
             // left: search + thumbnails
             _list.LargeImageList = _thumbs;
@@ -202,7 +229,7 @@ namespace DBZKit
             Label Small(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
             _title.MaximumSize = new Size(520, 0);
             var head = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4, 4, 4, 2) };
-            head.Controls.AddRange([_title, Small("Group:"), _fGroup, _play]);
+            head.Controls.AddRange([_title, Small("Group:"), _fGroup, Small("Engine Anim:"), _animState, Small("Anim ID:"), _animIdNum, _play]);
             var stripRow = new Panel { Dock = DockStyle.Top, Height = 74, Padding = new Padding(4, 0, 4, 0) };
             var stripCap = new Label { Text = "Frames:", Dock = DockStyle.Left, Width = 56, TextAlign = ContentAlignment.MiddleLeft };
             stripRow.Controls.Add(_strip);
@@ -243,7 +270,30 @@ namespace DBZKit
             _fMirror.CheckedChanged += (_, _) => RefreshSlots();
             _fPad.CheckedChanged += (_, _) => RefreshSlots();
             _fSprite.SelectedIndexChanged += (_, _) => { if (_fFilling) return; Array.Clear(_fPng); _fFrame.Value = 0; FillGroupCombo(); RefreshSlots(); SyncList(); ShowWant(); };
-            _fGroup.SelectedIndexChanged += (_, _) => { if (_fFilling) return; Array.Clear(_fPng); _fFrame.Value = 0; RefreshSlots(); ShowWant(); };
+            void SelectAnimId(int animId)
+            {
+                bool was = _fFilling;
+                _fFilling = true;
+                _animIdNum.Value = Math.Clamp(animId, 0, 63);
+                _animState.SelectedItem = EngineAnimStates.FirstOrDefault(a => a.Id == animId);
+                int grp = AnimIdToGroup(animId);
+                if (grp >= 0 && grp < _fGroup.Items.Count) _fGroup.SelectedIndex = grp;
+                _fFilling = was;
+                Array.Clear(_fPng); _fFrame.Value = 0; RefreshSlots(); ShowWant();
+            }
+            _animState.SelectedIndexChanged += (_, _) => { if (!_fFilling && _animState.SelectedItem is EngineAnimState st) SelectAnimId(st.Id); };
+            _animIdNum.ValueChanged += (_, _) => { if (!_fFilling) SelectAnimId((int)_animIdNum.Value); };
+            _fGroup.SelectedIndexChanged += (_, _) =>
+            {
+                if (_fFilling) return;
+                bool was = _fFilling;
+                _fFilling = true;
+                int g = Math.Clamp(_fGroup.SelectedIndex, 0, 63);
+                _animIdNum.Value = g;
+                _animState.SelectedItem = EngineAnimStates.FirstOrDefault(a => a.Id == g);
+                _fFilling = was;
+                Array.Clear(_fPng); _fFrame.Value = 0; RefreshSlots(); ShowWant();
+            };
             _play.CheckedChanged += (_, _) => { _playFrame = CurrentFrame; _playTimer.Enabled = _play.Checked; _play.Text = _play.Checked ? "Stop" : "Play"; if (!_play.Checked) RefreshSlots(); };
             _playTimer.Tick += (_, _) => PlayStep();
 
