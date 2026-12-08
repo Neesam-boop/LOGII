@@ -97,6 +97,20 @@ namespace Legacy
             new(19, "Ability pose B"),
             new(20, "Flying overworld Pose"),
             new(21, "Transformation off"),
+            new(27, "Anim 27 (Raise Arm / Special)"),
+            new(29, "Anim 29 (Absorb / Raise Arm)"),
+            new(30, "Anim 30 (NPC Kamehameha)"),
+            new(34, "Anim 34 (Ki Blast)"),
+            new(41, "Anim 41 (Lock Pose A)"),
+            new(42, "Anim 42 (Lock Pose B)"),
+            new(44, "Anim 44 (Scatter Shot)"),
+            new(45, "Anim 45 (Masenko)"),
+            new(46, "Anim 46 (Big Bang)"),
+            new(47, "Anim 47 (Burning Attack)"),
+            new(48, "Anim 48 (Kamehameha)"),
+            new(49, "Anim 49 (Special Beam Cannon)"),
+            new(50, "Anim 50 (Sword Blast)"),
+            new(51, "Anim 51 (Spirit Bomb)"),
         ];
 
         private static readonly NamedId[] Directions =
@@ -757,6 +771,14 @@ namespace Legacy
             _animFrames2.Clear();
         }
 
+        private static int AnimIdToGroup(int animId) => animId switch
+        {
+            27 or 29 or 41 or 42 or 51 => 19,
+            30 or 48 or 49 or 50 => 18,
+            34 or 44 or 45 or 46 or 47 => 5,
+            _ => animId,
+        };
+
         private List<Bitmap> LoadSpriteFrames(int charOrSpriteId, int poseId, int? dirSlot)
         {
             var list = new List<Bitmap>();
@@ -765,7 +787,10 @@ namespace Legacy
             if (spriteId <= 0) return list;
             try
             {
-                int groupOff = FrameImport.FirstGroup + poseId * FrameImport.GroupSize;
+                int group = AnimIdToGroup(poseId);
+                int groupOff = FrameImport.FirstGroup + group * FrameImport.GroupSize;
+                if (Enumerable.Range(0, 4).All(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) == 0))
+                    groupOff = FrameImport.FirstGroup;
                 int slot = dirSlot is >= 0 and <= 3 && FrameImport.SlotFrameCount(_rom, spriteId, groupOff + dirSlot.Value * 4) > 0
                     ? dirSlot.Value
                     : Enumerable.Range(0, 4).FirstOrDefault(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) > 0);
@@ -1011,7 +1036,8 @@ namespace Legacy
                         BuildWithPreview(add =>
                         {
                             add("Character:", ListCombo(_characters, s.A, v => s.A = v));
-                            add("Pose:", ArrayCombo(Poses, s.B, v => s.B = v));
+                            add("Pose / Anim:", ArrayCombo(Poses, s.B, v => s.B = v));
+                            add("Anim ID (0-63):", Num(s.B, 0, 63, v => s.B = v));
                             var waitChk = new CheckBox { Text = "Wait for animation to finish", Checked = s.Flag, AutoSize = true, Enabled = !_readOnly };
                             waitChk.CheckedChanged += (_, _) => { s.Flag = waitChk.Checked; RefreshList(idx); EmitCode(); };
                             add("", waitChk);
