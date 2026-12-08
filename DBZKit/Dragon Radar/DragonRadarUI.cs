@@ -84,6 +84,8 @@ namespace Dragon_Radar
         private CheckBox _flipXButton = null!;
         private CheckBox _flipYButton = null!;
         private CheckBox _showGridCheck = null!;
+        private CheckBox _showBgTagsCheck = null!;
+        private readonly Dictionary<int, int> _tileLayerMasks = new();
         private CheckBox _snapGridCheck = null!;
         private CheckBox _filterLayerTilesCheck = null!;
         private Button _copyTileStampButton = null!;
@@ -646,6 +648,8 @@ namespace Dragon_Radar
             _showGridCheck = Check("Show grid", "Draw the 8x8 tile grid over the map (brighter lines mark 256-pixel chunk edges)");
             _snapGridCheck = Check("Snap to grid", "Tile brush: snap to a grid of brush-sized blocks so strokes line up. Dragging things on the map snaps to 8-pixel tiles.");
             _showGridCheck.CheckedChanged += (_, _) => mapPictureBox.Invalidate();
+            _showBgTagsCheck = Check("Show BG tags", "Mark tiles with color-coded BG0–BG3 tags (0=Cyan, 1=Orange, 2=Green, 3=Blue) in the palette and on the map.");
+            _showBgTagsCheck.CheckedChanged += (_, _) => { listView1.Invalidate(); mapPictureBox.Invalidate(); };
 
             // ---- undo ----
             _undoButton = new Button { Text = "Undo", AutoSize = true, Enabled = false };
@@ -718,6 +722,23 @@ namespace Dragon_Radar
                     g.FillRectangle(bg, iconRect);
                 if (e.Item.ImageIndex >= 0 && e.Item.ImageIndex < _tileThumbnails.Images.Count)
                     g.DrawImage(_tileThumbnails.Images[e.Item.ImageIndex], iconRect);
+                if (_showBgTagsCheck != null && _showBgTagsCheck.Checked && _tileSourceMap < 0 && e.Item.Tag is int tid
+                    && _tileLayerMasks.TryGetValue(tid, out int mask) && mask != 0)
+                {
+                    Color[] bgColors = [Color.Cyan, Color.Orange, Color.LimeGreen, Color.DodgerBlue];
+                    using var tagFont = new Font(FontFamily.GenericSansSerif, 6.5f, FontStyle.Bold);
+                    int bx = iconRect.X;
+                    for (int l = 0; l < 4; l++)
+                    {
+                        if ((mask & (1 << l)) == 0) continue;
+                        var badge = new Rectangle(bx, iconRect.Bottom - 10, 8, 10);
+                        using var bBrush = new SolidBrush(Color.FromArgb(215, 16, 16, 20));
+                        using var tBrush = new SolidBrush(bgColors[l]);
+                        g.FillRectangle(bBrush, badge);
+                        g.DrawString(l.ToString(), tagFont, tBrush, bx - 1, iconRect.Bottom - 10);
+                        bx += 8;
+                    }
+                }
                 bool selected = e.Item.Selected;
                 using var pen = new Pen(selected ? Color.DeepSkyBlue : Color.FromArgb(72, 72, 80), selected ? 2f : 1f);
                 g.DrawRectangle(pen, iconRect.X - 1, iconRect.Y - 1, iconRect.Width + 1, iconRect.Height + 1);
@@ -737,7 +758,7 @@ namespace Dragon_Radar
             lower.Controls.Add(Group("View",
                 layerBoxes,
                 Row(_isolateLayerButton),
-                Row(_showGridCheck, _snapGridCheck)));
+                Row(_showGridCheck, _snapGridCheck, _showBgTagsCheck)));
             lower.Controls.Add(Group("History / Map", Row(_undoButton, _redoButton, mapProps)));
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(4) };
@@ -877,6 +898,45 @@ namespace Dragon_Radar
         }
 
         // 8x8 tile grid over the repainted area; brighter lines every 256 px, where the map's chunks meet.
+
+        private void DrawBgTagsOverlay(Graphics g, Rectangle clip)
+        {
+            if (_currentMapBitmap == null) return;
+            var editors = new TileLayerEditor?[4];
+            for (int l = 0; l < 4; l++) editors[l] = GetTileEditor(l);
+
+            Color[] bgColors = [Color.Cyan, Color.Orange, Color.LimeGreen, Color.DodgerBlue];
+            int startX = Math.Max(0, FloorDiv(clip.Left, TileSize) * TileSize);
+            int startY = Math.Max(0, FloorDiv(clip.Top, TileSize) * TileSize);
+            int endX = Math.Min(_currentMapBitmap.Width, clip.Right);
+            int endY = Math.Min(_currentMapBitmap.Height, clip.Bottom);
+
+            using var font = new Font(FontFamily.GenericSansSerif, 5.5f, FontStyle.Bold);
+            using var bgBrush = new SolidBrush(Color.FromArgb(145, 0, 0, 0));
+            for (int y = startY; y < endY; y += TileSize)
+            {
+                for (int x = startX; x < endX; x += TileSize)
+                {
+                    int topLayer = -1;
+                    for (int l = 0; l < 4; l++)
+                    {
+                        if (!_layerItems[l].Checked || editors[l] == null) continue;
+                        ushort? t = editors[l]!.GetTile(x, y);
+                        if (t.HasValue && (t.Value & 0x3FF) != 0) { topLayer = l; break; }
+                    }
+                    if (topLayer < 0) continue;
+                    using var brush = new SolidBrush(Color.FromArgb(55, bgColors[topLayer]));
+                    g.FillRectangle(brush, x, y, TileSize, TileSize);
+                    if (_zoom >= 1.5f)
+                    {
+                        g.FillRectangle(bgBrush, x, y, 6, 7);
+                        using var txtBrush = new SolidBrush(bgColors[topLayer]);
+                        g.DrawString(topLayer.ToString(), font, txtBrush, x - 1, y - 1);
+                    }
+                }
+            }
+        }
+
         private void DrawGrid(Graphics g, Rectangle clip)
         {
             if (_currentMapBitmap == null) return;
@@ -2703,6 +2763,21 @@ namespace Dragon_Radar
             }
         }
 
+
+        private void RefreshTileLayerMasks()
+        {
+            _tileLayerMasks.Clear();
+            if (_rom == null || _game == null || _currentMapOffset <= 0 || _currentMapOffset + 0x24 > _rom.Length) return;
+            for (int l = 0; l < 4; l++)
+            {
+                foreach (int tid in CollectLayerTileIds(_rom, _game.Config, _currentMapOffset, l))
+                {
+                    _tileLayerMasks.TryGetValue(tid, out int m);
+                    _tileLayerMasks[tid] = m | (1 << l);
+                }
+            }
+        }
+
         private void RefreshTilePaletteForLayer()
         {
             if (_rom == null || _game == null) return;
@@ -2802,6 +2877,7 @@ namespace Dragon_Radar
             listView1.LargeImageList = _tileThumbnails;
             listView1.View = View.LargeIcon;
 
+            RefreshTileLayerMasks();
             var layerFilter = GetSelectedLayerTileFilter();
             int outputSize = _tileThumbnails.ImageSize.Width;
 
@@ -2839,7 +2915,10 @@ namespace Dragon_Radar
                         }
 
                         images.Add(tileBmp);
-                        items.Add(new ListViewItem($"Tile {tileId}", images.Count - 1) { Tag = tileId, ToolTipText = $"Tile {tileId}" });
+                        string tip = $"Tile {tileId}";
+                        if (_tileSourceMap < 0 && _tileLayerMasks.TryGetValue(tileId, out int lm) && lm != 0)
+                            tip += " (" + string.Join(", ", Enumerable.Range(0, 4).Where(l => (lm & (1 << l)) != 0).Select(l => $"BG{l}")) + ")";
+                        items.Add(new ListViewItem($"Tile {tileId}", images.Count - 1) { Tag = tileId, ToolTipText = tip });
                     }
                 }
             }
@@ -2974,6 +3053,9 @@ namespace Dragon_Radar
                     g.DrawImage(overlay, clip.X, clip.Y);
                 }
             }
+
+            if (_showBgTagsCheck != null && _showBgTagsCheck.Checked && _rom != null && _currentMapOffset > 0)
+                DrawBgTagsOverlay(g, e.ClipRectangle);
 
             if (_showGridCheck.Checked) DrawGrid(g, e.ClipRectangle);
 
@@ -4017,6 +4099,22 @@ namespace Dragon_Radar
             if (!_dragging)
             {
                 UpdateResizeCursor(e.Location);
+            if (_showBgTagsCheck != null && _showBgTagsCheck.Checked && _rom != null && _currentMapOffset > 0)
+            {
+                int cx = FloorDiv(e.X, TileSize) * TileSize;
+                int cy = FloorDiv(e.Y, TileSize) * TileSize;
+                var parts = new List<string>(4);
+                for (int l = 0; l < 4; l++)
+                {
+                    var ed = GetTileEditor(l);
+                    ushort? raw = ed?.GetTile(cx, cy);
+                    int tid = raw.HasValue ? (raw.Value & 0x3FF) : 0;
+                    if (tid != 0) parts.Add($"BG{l}:#{tid}");
+                }
+                statusLabel.Text = parts.Count > 0
+                    ? $"Cell ({cx}, {cy}) -- {string.Join(" | ", parts)}"
+                    : $"Cell ({cx}, {cy}) -- empty";
+            }
             }
 
             if (!_dragging || _selectedIndex < 0) return;
