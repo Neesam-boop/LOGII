@@ -105,7 +105,7 @@ namespace Legacy.Zenkai
             var bytes = new List<byte>();
             var labelOffsets = new Dictionary<string, int>();
             var fixups = new List<(int operandOffset, string label, bool isLoop)>();
-            var varDefs = new Dictionary<string, ZenkaiParser.CallContext>();
+            var varDefs = new Dictionary<string, ZenkaiParser.ExprContext>();
             var varRefCounts = new Dictionary<string, int>();
             int syntheticCounter = 0;
 
@@ -123,10 +123,9 @@ namespace Legacy.Zenkai
             foreach (var (name, count) in varRefCounts)
             {
                 if (count <= 1) continue;
-                if (!varDefs.TryGetValue(name, out var defCall)) continue; // dangling ref, reported properly at emit time
-                if (!IsNonReplayable(defCall)) continue;
-
-                string calledName = defCall.IDENT().GetText();
+                if (!varDefs.TryGetValue(name, out var defExpr)) continue; // dangling ref, reported properly at emit time
+                string? calledName = FindNonReplayableName(defExpr);
+                if (calledName == null) continue;
                 throw new ZenkaiAssemblerException(
                     $"'{name}' is bound to {calledName}(...) and referenced {count} times -- {calledName} can't be " +
                     "reused like this because there's no VM storage to cache its result in, so every reference " +
@@ -164,10 +163,17 @@ namespace Legacy.Zenkai
             return bytes.ToArray();
         }
 
-        private static bool IsNonReplayable(ZenkaiParser.CallContext call) =>
-            OpcodeTable.TryResolveFuzzy(call.IDENT().GetText(), out var op, out _) && op != null && NonReplayableOpcodes.Contains(op.Name);
+        private static string? FindNonReplayableName(ZenkaiParser.ExprContext expr) => expr switch
+        {
+            ZenkaiParser.ExprCallContext ec when OpcodeTable.TryResolveFuzzy(ec.IDENT().GetText(), out var op, out _) && op != null && NonReplayableOpcodes.Contains(op.Name)
+                => ec.IDENT().GetText(),
+            ZenkaiParser.ExprAddSubContext eas => FindNonReplayableName(eas.expr(0)) ?? FindNonReplayableName(eas.expr(1)),
+            ZenkaiParser.ExprMulDivContext emd => FindNonReplayableName(emd.expr(0)) ?? FindNonReplayableName(emd.expr(1)),
+            ZenkaiParser.ExprParenContext ep => FindNonReplayableName(ep.expr()),
+            _ => null,
+        };
 
-        private static void CollectVarsAndCounts(IEnumerable<ZenkaiParser.StmtContext> stmts, Dictionary<string, ZenkaiParser.CallContext> varDefs, Dictionary<string, int> varRefCounts)
+        private static void CollectVarsAndCounts(IEnumerable<ZenkaiParser.StmtContext> stmts, Dictionary<string, ZenkaiParser.ExprContext> varDefs, Dictionary<string, int> varRefCounts)
         {
             foreach (var stmt in stmts)
             {
@@ -177,19 +183,19 @@ namespace Legacy.Zenkai
                     if (varDefs.ContainsKey(name))
                         throw new ZenkaiAssemblerException($"Duplicate variable '{name}'");
 
-                    string calledOp = vd.call().IDENT().GetText();
-                    if (!OpcodeTable.TryResolveFuzzy(calledOp, out var opInfo, out string? err) || opInfo == null)
-                        throw new ZenkaiAssemblerException(err ?? $"Unknown opcode '{calledOp}'");
+                    if (vd.expr() is ZenkaiParser.ExprCallContext ec)
+                    {
+                        string calledOp = ec.IDENT().GetText();
+                        if (!OpcodeTable.TryResolveFuzzy(calledOp, out var opInfo, out string? err) || opInfo == null)
+                            throw new ZenkaiAssemblerException(err ?? $"Unknown opcode '{calledOp}'");
 
-                    // Only Stack*/Push*-named opcodes actually leave a result on the VM
-                    // stack to assign -- see the "producesValue" heuristic in
-                    // ZenkaiDisassembler.cs (same convention, same justification).
-                    bool produces = opInfo.Name.StartsWith("Stack", StringComparison.Ordinal) || opInfo.Name.StartsWith("Push", StringComparison.Ordinal);
-                    if (!produces)
-                        throw new ZenkaiAssemblerException($"var {name} = {calledOp}(...): {calledOp} doesn't produce a value (only Stack*/Push*-named opcodes do) -- call it as a plain statement instead, not a var assignment.");
+                        bool produces = opInfo.Name.StartsWith("Stack", StringComparison.Ordinal) || opInfo.Name.StartsWith("Push", StringComparison.Ordinal);
+                        if (!produces)
+                            throw new ZenkaiAssemblerException($"var {name} = {calledOp}(...): {calledOp} doesn't produce a value (only Stack*/Push*-named opcodes do) -- call it as a plain statement instead, not a var assignment.");
+                    }
 
-                    varDefs[name] = vd.call();
-                    CountRefsInCall(vd.call(), varRefCounts);
+                    varDefs[name] = vd.expr();
+                    CountRefsInExpr(vd.expr(), varRefCounts);
                     continue;
                 }
 
@@ -215,9 +221,12 @@ namespace Legacy.Zenkai
             }
         }
 
-        private static void CountRefsInCall(ZenkaiParser.CallContext call, Dictionary<string, int> varRefCounts)
+        private static void CountRefsInCall(ZenkaiParser.CallContext call, Dictionary<string, int> varRefCounts) =>
+            CountRefsInArgs(call.argList()?.arg(), varRefCounts);
+
+        private static void CountRefsInArgs(ZenkaiParser.ArgContext[]? args, Dictionary<string, int> varRefCounts)
         {
-            var args = call.argList()?.arg() ?? Array.Empty<ZenkaiParser.ArgContext>();
+            if (args == null) return;
             foreach (var a in args)
             {
                 if (a is ZenkaiParser.LabelArgContext identArg)
@@ -225,6 +234,34 @@ namespace Legacy.Zenkai
                     string name = identArg.IDENT().GetText();
                     varRefCounts[name] = varRefCounts.GetValueOrDefault(name) + 1;
                 }
+                else if (a is ZenkaiParser.CallArgContext callArg)
+                    CountRefsInArgs(callArg.argList()?.arg(), varRefCounts);
+                else if (a is ZenkaiParser.ExprArgContext exprArg)
+                    CountRefsInExpr(exprArg.expr(), varRefCounts);
+            }
+        }
+
+        private static void CountRefsInExpr(ZenkaiParser.ExprContext expr, Dictionary<string, int> varRefCounts)
+        {
+            switch (expr)
+            {
+                case ZenkaiParser.ExprIdentContext ei:
+                    varRefCounts[ei.IDENT().GetText()] = varRefCounts.GetValueOrDefault(ei.IDENT().GetText()) + 1;
+                    break;
+                case ZenkaiParser.ExprCallContext ec:
+                    CountRefsInArgs(ec.argList()?.arg(), varRefCounts);
+                    break;
+                case ZenkaiParser.ExprParenContext ep:
+                    CountRefsInExpr(ep.expr(), varRefCounts);
+                    break;
+                case ZenkaiParser.ExprAddSubContext eas:
+                    CountRefsInExpr(eas.expr(0), varRefCounts);
+                    CountRefsInExpr(eas.expr(1), varRefCounts);
+                    break;
+                case ZenkaiParser.ExprMulDivContext emd:
+                    CountRefsInExpr(emd.expr(0), varRefCounts);
+                    CountRefsInExpr(emd.expr(1), varRefCounts);
+                    break;
             }
         }
 
@@ -257,9 +294,13 @@ namespace Legacy.Zenkai
             {
                 CountRefsInCall(tc.call(), varRefCounts);
             }
+            else if (term is ZenkaiParser.TermExprContext te)
+            {
+                CountRefsInExpr(te.expr(), varRefCounts);
+            }
         }
 
-        private static void EmitStmts(IEnumerable<ZenkaiParser.StmtContext> stmts, List<byte> bytes, Dictionary<string, int> labelOffsets, List<(int operandOffset, string label, bool isLoop)> fixups, Dictionary<string, ZenkaiParser.CallContext> varDefs, ref int syntheticCounter)
+        private static void EmitStmts(IEnumerable<ZenkaiParser.StmtContext> stmts, List<byte> bytes, Dictionary<string, int> labelOffsets, List<(int operandOffset, string label, bool isLoop)> fixups, Dictionary<string, ZenkaiParser.ExprContext> varDefs, ref int syntheticCounter)
         {
             foreach (var stmt in stmts)
             {
@@ -292,9 +333,9 @@ namespace Legacy.Zenkai
                         EmitPushes(bytes, new List<long> { ParseInt(retInt.GetText()) });
                     else if (ret.IDENT() is { } retVar)
                     {
-                        if (!varDefs.TryGetValue(retVar.GetText(), out var retCall))
+                        if (!varDefs.TryGetValue(retVar.GetText(), out var retExpr))
                             throw new ZenkaiAssemblerException($"return {retVar.GetText()}: unknown variable '{retVar.GetText()}'");
-                        EmitCall(bytes, retCall, varDefs);
+                        EmitExpr(bytes, retExpr, "return", varDefs);
                     }
                     bytes.Add(0x11); // END -- ends the script with the value left on the stack
                     continue;
@@ -326,7 +367,7 @@ namespace Legacy.Zenkai
             }
         }
 
-        private static void EmitIf(ZenkaiParser.IfStmtContext ifs, List<byte> bytes, Dictionary<string, int> labelOffsets, List<(int operandOffset, string label, bool isLoop)> fixups, Dictionary<string, ZenkaiParser.CallContext> varDefs, ref int syntheticCounter)
+        private static void EmitIf(ZenkaiParser.IfStmtContext ifs, List<byte> bytes, Dictionary<string, int> labelOffsets, List<(int operandOffset, string label, bool isLoop)> fixups, Dictionary<string, ZenkaiParser.ExprContext> varDefs, ref int syntheticCounter)
         {
             int id = syntheticCounter++;
             string elseLabel = $"__if{id}_else";
@@ -370,7 +411,7 @@ namespace Legacy.Zenkai
         // (e.g. `var C = Combine(A, B);`). Used for statement-level calls, `if` conditions,
         // and var-reference substitution alike -- there's no other place bytes get emitted
         // for a call.
-        private static void EmitCond(List<byte> bytes, ZenkaiParser.CondContext cond, Dictionary<string, ZenkaiParser.CallContext> varDefs)
+        private static void EmitCond(List<byte> bytes, ZenkaiParser.CondContext cond, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
         {
             switch (cond)
             {
@@ -422,7 +463,7 @@ namespace Legacy.Zenkai
             }
         }
 
-        private static void EmitCallArgsAndStep(List<byte> bytes, string opName, ZenkaiParser.ArgContext[] args, Dictionary<string, ZenkaiParser.CallContext> varDefs)
+        private static void EmitCallArgsAndStep(List<byte> bytes, string opName, ZenkaiParser.ArgContext[] args, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
         {
             if (opName.Equals("SetAccumulator", StringComparison.OrdinalIgnoreCase))
             {
@@ -456,22 +497,58 @@ namespace Legacy.Zenkai
             bytes.Add((byte)op.Index);
         }
 
-        private static void EmitSingleArg(List<byte> bytes, ZenkaiParser.ArgContext a, string opName, Dictionary<string, ZenkaiParser.CallContext> varDefs)
+        private static void EmitSingleArg(List<byte> bytes, ZenkaiParser.ArgContext a, string opName, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
         {
             if (a is ZenkaiParser.IntArgContext intArg)
                 EmitPushes(bytes, new List<long> { ParseInt(intArg.INT().GetText()) });
             else if (a is ZenkaiParser.CallArgContext callArg)
                 EmitCallArgsAndStep(bytes, callArg.IDENT().GetText(), callArg.argList()?.arg() ?? Array.Empty<ZenkaiParser.ArgContext>(), varDefs);
+            else if (a is ZenkaiParser.ExprArgContext exprArg)
+                EmitExpr(bytes, exprArg.expr(), opName, varDefs);
             else if (a is ZenkaiParser.LabelArgContext identArg)
             {
                 string name = identArg.IDENT().GetText();
-                if (!varDefs.TryGetValue(name, out var innerCall))
+                if (!varDefs.TryGetValue(name, out var innerExpr))
                     throw new ZenkaiAssemblerException($"{opName}: unknown variable '{name}'");
-                EmitCall(bytes, innerCall, varDefs);
+                EmitExpr(bytes, innerExpr, opName, varDefs);
             }
         }
 
-        private static void EmitCall(List<byte> bytes, ZenkaiParser.CallContext call, Dictionary<string, ZenkaiParser.CallContext> varDefs)
+        private static void EmitExpr(List<byte> bytes, ZenkaiParser.ExprContext expr, string opName, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
+        {
+            switch (expr)
+            {
+                case ZenkaiParser.ExprIntContext ei:
+                    EmitPushes(bytes, new List<long> { ParseInt(ei.INT().GetText()) });
+                    break;
+                case ZenkaiParser.ExprCallContext ec:
+                    EmitCallArgsAndStep(bytes, ec.IDENT().GetText(), ec.argList()?.arg() ?? Array.Empty<ZenkaiParser.ArgContext>(), varDefs);
+                    break;
+                case ZenkaiParser.ExprIdentContext ei:
+                    {
+                        string name = ei.IDENT().GetText();
+                        if (!varDefs.TryGetValue(name, out var innerExpr))
+                            throw new ZenkaiAssemblerException($"{opName}: unknown variable '{name}'");
+                        EmitExpr(bytes, innerExpr, opName, varDefs);
+                        break;
+                    }
+                case ZenkaiParser.ExprParenContext ep:
+                    EmitExpr(bytes, ep.expr(), opName, varDefs);
+                    break;
+                case ZenkaiParser.ExprAddSubContext eas:
+                    EmitExpr(bytes, eas.expr(0), opName, varDefs);
+                    EmitExpr(bytes, eas.expr(1), opName, varDefs);
+                    bytes.Add(eas.GetChild(1).GetText() == "+" ? (byte)0x07 : (byte)0x08);
+                    break;
+                case ZenkaiParser.ExprMulDivContext emd:
+                    EmitExpr(bytes, emd.expr(0), opName, varDefs);
+                    EmitExpr(bytes, emd.expr(1), opName, varDefs);
+                    bytes.Add(emd.GetChild(1).GetText() == "*" ? (byte)0x09 : (byte)0x0A);
+                    break;
+            }
+        }
+
+        private static void EmitCall(List<byte> bytes, ZenkaiParser.CallContext call, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
         {
             string opName = call.IDENT().GetText();
             var args = call.argList()?.arg() ?? Array.Empty<ZenkaiParser.ArgContext>();
@@ -482,7 +559,7 @@ namespace Legacy.Zenkai
         // reference (re-runs its bound call, same substitution rule as everywhere
         // else), or an inline call -- whichever leaves exactly one value on the VM
         // stack for the comparison instruction right after it to consume.
-        private static void EmitCondTerm(List<byte> bytes, ZenkaiParser.CondTermContext term, Dictionary<string, ZenkaiParser.CallContext> varDefs)
+        private static void EmitCondTerm(List<byte> bytes, ZenkaiParser.CondTermContext term, Dictionary<string, ZenkaiParser.ExprContext> varDefs)
         {
             switch (term)
             {
@@ -492,13 +569,16 @@ namespace Legacy.Zenkai
                 case ZenkaiParser.TermVarContext tv:
                     {
                         string name = tv.IDENT().GetText();
-                        if (!varDefs.TryGetValue(name, out var innerCall))
+                        if (!varDefs.TryGetValue(name, out var innerExpr))
                             throw new ZenkaiAssemblerException($"unknown variable '{name}'");
-                        EmitCall(bytes, innerCall, varDefs);
+                        EmitExpr(bytes, innerExpr, "if", varDefs);
                         break;
                     }
                 case ZenkaiParser.TermCallContext tc:
                     EmitCall(bytes, tc.call(), varDefs);
+                    break;
+                case ZenkaiParser.TermExprContext te:
+                    EmitExpr(bytes, te.expr(), "if", varDefs);
                     break;
             }
         }

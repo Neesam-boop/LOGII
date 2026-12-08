@@ -47,7 +47,7 @@ label : IDENT ':' ;
 
 call : IDENT '(' argList? ')' ';'? ;
 
-varDecl : 'var' IDENT '=' call ;
+varDecl : 'var' IDENT '=' expr ';'? ;
 
 ifStmt : 'if' '(' cond ')' body ('else' body)? ;
 
@@ -78,6 +78,7 @@ condTerm
     : INT     # termInt
     | IDENT   # termVar
     | call    # termCall
+    | expr    # termExpr
     ;
 
 CMPOP : '==' | '!=' | '>=' | '<=' | '>' | '<' ;
@@ -88,6 +89,16 @@ arg
     : INT                      # intArg
     | IDENT '(' argList? ')'   # callArg
     | IDENT                    # labelArg
+    | expr                     # exprArg
+    ;
+
+expr
+    : expr ('*' | '/') expr    # exprMulDiv
+    | expr ('+' | '-') expr    # exprAddSub
+    | '(' expr ')'             # exprParen
+    | INT                      # exprInt
+    | IDENT '(' argList? ')'   # exprCall
+    | IDENT                    # exprIdent
     ;
 
 INT
