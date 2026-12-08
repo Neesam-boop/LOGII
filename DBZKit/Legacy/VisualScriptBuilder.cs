@@ -26,7 +26,10 @@ namespace Legacy
         private enum StepKind
         {
             PlayAnimation,
+            SetActiveNpc,
+            WalkToPosition,
             SetFacing,
+            DespawnNpc,
             StoryFlag,
             SpawnItem,
             PlayAudio,
@@ -144,7 +147,10 @@ namespace Legacy
             }
 
             AddBtn("Play Animation", () => new VisualStep { Kind = StepKind.PlayAnimation, A = 132, B = 4, Flag = true });
+            AddBtn("Set Active NPC", () => new VisualStep { Kind = StepKind.SetActiveNpc, A = 60 });
+            AddBtn("Walk To", () => new VisualStep { Kind = StepKind.WalkToPosition, A = 60, B = 112, C = 144 });
             AddBtn("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 0 });
+            AddBtn("Disappear", () => new VisualStep { Kind = StepKind.DespawnNpc, A = 60 });
             AddBtn("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 });
             AddBtn("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 });
             AddBtn("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 });
@@ -194,7 +200,10 @@ namespace Legacy
         private string Describe(VisualStep s) => s.Kind switch
         {
             StepKind.PlayAnimation => $"Play Animation: {CharName(s.A)}  ->  {PoseName(s.B)}" + (s.Flag ? "" : " (no wait)"),
+            StepKind.SetActiveNpc => $"Set Active NPC: {CharName(s.A)}",
+            StepKind.WalkToPosition => $"Walk To: {CharName(s.A)}  ->  ({s.B}, {s.C})",
             StepKind.SetFacing => $"Set Facing: {CharName(s.A)}  ->  {DirName(s.B)}",
+            StepKind.DespawnNpc => $"Disappear Character: {CharName(s.A)}",
             StepKind.StoryFlag => s.B switch
             {
                 0 => $"Set Story Flag {s.A}",
@@ -267,8 +276,17 @@ namespace Legacy
                         string fn = s.Flag ? "SetEntityAnimation" : "SetEntityAnimationNoWait";
                         lines.Add($"{fn}({s.A}, {s.B}); // {CharName(s.A)} - {PoseName(s.B)}");
                         break;
+                    case StepKind.SetActiveNpc:
+                        lines.Add($"SetActiveEntity({s.A}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.WalkToPosition:
+                        lines.Add($"WalkToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        break;
                     case StepKind.SetFacing:
                         lines.Add($"SetEntityFacing({s.A}, {s.B}); // {CharName(s.A)} - {DirName(s.B)}");
+                        break;
+                    case StepKind.DespawnNpc:
+                        lines.Add($"DespawnEntity({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.StoryFlag:
                         if (s.B == 0) lines.Add($"SetStoryFlag({s.A});");
@@ -344,7 +362,10 @@ namespace Legacy
                 {
                     ("SetEntityAnimation", 2) => new VisualStep { Kind = StepKind.PlayAnimation, A = args[0], B = args[1], Flag = true },
                     ("SetEntityAnimationNoWait", 2) => new VisualStep { Kind = StepKind.PlayAnimation, A = args[0], B = args[1], Flag = false },
+                    ("SetActiveEntity", 1) => new VisualStep { Kind = StepKind.SetActiveNpc, A = args[0] },
+                    ("WalkToPosition", 3) => new VisualStep { Kind = StepKind.WalkToPosition, A = args[0], B = args[1], C = args[2] },
                     ("SetEntityFacing", 2) => new VisualStep { Kind = StepKind.SetFacing, A = args[0], B = args[1] },
+                    ("DespawnEntity", 1) => new VisualStep { Kind = StepKind.DespawnNpc, A = args[0] },
                     ("SetStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 0 },
                     ("ClearStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 1 },
                     ("StackTestStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 2 },
@@ -390,14 +411,14 @@ namespace Legacy
             _animFrames.Clear();
         }
 
-        private void StartAnimPreview(int spriteId, int poseId, PictureBox box)
+        private void StartAnimPreview(int spriteId, int poseId, PictureBox box, int? dirSlot = null)
         {
             StopAnimPreview();
             if (_rom == null || spriteId <= 0 || poseId < 0) return;
             try
             {
                 int groupOff = FrameImport.FirstGroup + poseId * FrameImport.GroupSize;
-                int slot = Enumerable.Range(0, 4).FirstOrDefault(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) > 0);
+                int slot = dirSlot is >= 0 and <= 3 && FrameImport.SlotFrameCount(_rom, spriteId, groupOff + dirSlot.Value * 4) > 0 ? dirSlot.Value : Enumerable.Range(0, 4).FirstOrDefault(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) > 0);
                 int count = FrameImport.SlotFrameCount(_rom, spriteId, groupOff + slot * 4);
                 for (int f = 0; f < count; f++)
                 {
@@ -549,10 +570,40 @@ namespace Legacy
                     StartAnimPreview(s.A, s.B, previewPic);
                     break;
 
+                case StepKind.SetActiveNpc:
+                case StepKind.DespawnNpc:
+                case StepKind.WalkToPosition:
                 case StepKind.SetFacing:
-                    AddRow("Character:", CharCombo(s.A, v => s.A = v));
-                    AddRow("Direction:", ListCombo(Directions, s.B, v => s.B = v));
-                    break;
+                    {
+                        var charPic = new PictureBox
+                        {
+                            Width = 72, Height = 72, BorderStyle = BorderStyle.FixedSingle,
+                            BackColor = Color.FromArgb(30, 30, 34), SizeMode = PictureBoxSizeMode.Zoom,
+                            Margin = new Padding(8, 2, 2, 2),
+                        };
+                        var outerC = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                        var leftC = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                        void AddRowC(string lbl, Control c)
+                        {
+                            var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
+                            r.Controls.Add(new Label { Text = lbl, Width = 95, Margin = new Padding(0, 5, 4, 0) });
+                            r.Controls.Add(c);
+                            leftC.Controls.Add(r);
+                        }
+                        AddRowC("Character:", CharCombo(s.A, v => s.A = v));
+                        if (s.Kind == StepKind.SetFacing)
+                            AddRowC("Direction:", ListCombo(Directions, s.B, v => s.B = v));
+                        else if (s.Kind == StepKind.WalkToPosition)
+                        {
+                            AddRowC("Target X:", Num(s.B, 0, 2048, v => s.B = v));
+                            AddRowC("Target Y:", Num(s.C, 0, 2048, v => s.C = v));
+                        }
+                        outerC.Controls.Add(leftC);
+                        outerC.Controls.Add(charPic);
+                        flow.Controls.Add(outerC);
+                        StartAnimPreview(s.A, s.Kind == StepKind.WalkToPosition ? 1 : 0, charPic, s.Kind == StepKind.SetFacing ? s.B : null);
+                        break;
+                    }
 
                 case StepKind.StoryFlag:
                     var flagMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
