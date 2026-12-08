@@ -55,6 +55,8 @@ namespace Legacy
 
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
         private readonly Scintilla _script = new() { Dock = DockStyle.Fill };
+        private readonly TabControl _scriptTabs = new() { Dock = DockStyle.Fill, Visible = false };
+        private readonly VisualScriptBuilder _visualBuilder = new() { Dock = DockStyle.Fill };
         private readonly TextBox _message = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Font = new Font("Consolas", 10f) };
         private readonly NumericUpDown _character = new() { Minimum = 0, Maximum = 255, Width = 60 };
         private readonly Panel _messagePanel = new() { Dock = DockStyle.Fill, Visible = false };
@@ -158,7 +160,26 @@ namespace Legacy
             _previewHolder.Visible = romForPreview != null;
 
             var right = new Panel { Dock = DockStyle.Fill };
-            right.Controls.Add(_script);
+            var visualTab = new TabPage("Visual Steps (No-Code)");
+            visualTab.Controls.Add(_visualBuilder);
+            var codeTab = new TabPage("Zenkai Code");
+            codeTab.Controls.Add(_script);
+            _scriptTabs.TabPages.AddRange(new[] { visualTab, codeTab });
+            _visualBuilder.CodeChanged += (_, _) =>
+            {
+                if (_loading || _shown is not { IsScript: true, IsLocked: false }) return;
+                _script.ReadOnly = false;
+                _script.Text = _visualBuilder.GenerateCode();
+                _shown.Text = _script.Text;
+                RefreshListLabelsQuiet();
+            };
+            _scriptTabs.SelectedIndexChanged += (_, _) =>
+            {
+                if (_loading || _shown is not { IsScript: true, IsLocked: false }) return;
+                if (_scriptTabs.SelectedIndex == 0)
+                    _visualBuilder.LoadFromCode(_script.Text, _romForPreview, _shown.ScriptReadOnly);
+            };
+            right.Controls.Add(_scriptTabs);
             right.Controls.Add(_messagePanel);
             right.Controls.Add(_info);
 
@@ -319,7 +340,7 @@ namespace Legacy
             _list.EndUpdate();
             _loading = false;
 
-            if (_steps.Count == 0) { _shown = null; _script.Visible = false; _messagePanel.Visible = false; return; }
+            if (_steps.Count == 0) { _shown = null; _scriptTabs.Visible = false; _messagePanel.Visible = false; return; }
             _list.SelectedIndex = Math.Clamp(selectIndex, 0, _steps.Count - 1);
             if (_rawScript) ShowSelected(); // list is hidden but still drives selection
         }
@@ -365,7 +386,7 @@ namespace Legacy
 
             _loading = true;
             _shown = _steps[i];
-            _script.Visible = _shown.IsScript && !_shown.IsLocked;
+            _scriptTabs.Visible = _shown.IsScript && !_shown.IsLocked;
             _messagePanel.Visible = !_shown.IsScript && !_shown.IsLocked;
             _info.Visible = _shown.IsLocked;
             if (_shown.IsEnd)
@@ -378,6 +399,8 @@ namespace Legacy
                 _script.ReadOnly = false;
                 _script.Text = _shown.Text;
                 _script.ReadOnly = _shown.ScriptReadOnly;
+                _visualBuilder.LoadFromCode(_shown.Text, _romForPreview, _shown.ScriptReadOnly);
+                _scriptTabs.SelectedIndex = _visualBuilder.HasUnparsedCode ? 1 : 0;
                 if (_shown.ScriptReadOnly)
                     SetStatus("This script uses something the script editor can't write back yet, so it is read-only here and kept exactly as it is. It can still be moved or removed.", isError: true);
             }
