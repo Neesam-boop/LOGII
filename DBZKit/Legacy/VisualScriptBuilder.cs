@@ -38,6 +38,7 @@ namespace Legacy
             SetVelocity,
             WaitTouchPlayer,
             SetFollow,
+            TransformCharacter,
             PlayDamageEffect,
             FireKiBlast,
             FlashScreenColor,
@@ -190,6 +191,7 @@ namespace Legacy
             AddBtn("Set Velocity", () => new VisualStep { Kind = StepKind.SetVelocity, A = 71, B = 0, C = 0 });
             AddBtn("Wait Touch", () => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = 71 });
             AddBtn("Follow Char", () => new VisualStep { Kind = StepKind.SetFollow, A = 121, B = 128 });
+            AddBtn("Transform Char", () => new VisualStep { Kind = StepKind.TransformCharacter, A = 0, B = 61 });
             AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.PlayDamageEffect, A = 68 });
             AddBtn("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 });
             AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
@@ -384,6 +386,7 @@ namespace Legacy
             StepKind.SetVelocity => $"Set Velocity: {CharName(s.A)} -> ({s.B}, {s.C})",
             StepKind.WaitTouchPlayer => $"Wait Touch Player: {CharName(s.A)}",
             StepKind.SetFollow => $"Follow: {CharName(s.A)} -> {CharName(s.B)}",
+            StepKind.TransformCharacter => $"Transform: {CharName(s.A)} -> {CharName(s.B)}",
             StepKind.PlayDamageEffect => $"Damage Effect: {CharName(s.A)}",
             StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
@@ -519,6 +522,9 @@ namespace Legacy
                         break;
                     case StepKind.SetFollow:
                         lines.Add($"{pad}SetEntityFollow({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
+                        break;
+                    case StepKind.TransformCharacter:
+                        lines.Add($"{pad}SetCharacterTransformation({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
                         break;
                     case StepKind.PlayDamageEffect:
                         lines.Add($"{pad}PlayDamageEffect({s.A}); // {CharName(s.A)}");
@@ -691,6 +697,7 @@ namespace Legacy
                     ("EntitySetVelocity", 3) => new VisualStep { Kind = StepKind.SetVelocity, A = args[0], B = args[1], C = args[2] },
                     ("EntityWaitTouchPlayer", 1) => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = args[0] },
                     ("SetEntityFollow", 2) => new VisualStep { Kind = StepKind.SetFollow, A = args[0], B = args[1] },
+                    ("SetCharacterTransformation", 2) => new VisualStep { Kind = StepKind.TransformCharacter, A = args[0], B = args[1] },
                     ("PlayDamageEffect", 1) => new VisualStep { Kind = StepKind.PlayDamageEffect, A = args[0] },
                     ("NPCFireKiBlastAtEntity", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
                     ("FlashScreenColor", 5) => new VisualStep { Kind = StepKind.FlashScreenColor, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
@@ -1055,17 +1062,18 @@ namespace Legacy
 
                 case StepKind.SetFollow:
                 case StepKind.FireKiBlast:
+                case StepKind.TransformCharacter:
                     {
                         var pic1 = MakePreviewBox();
                         var pic2 = MakePreviewBox();
                         BuildWithPreview(add =>
                         {
-                            add(s.Kind == StepKind.FireKiBlast ? "Attacker:" : "Follower:", ListCombo(_characters, s.A, v => s.A = v));
-                            add("Target:", ListCombo(_characters, s.B, v => s.B = v));
+                            add(s.Kind switch { StepKind.FireKiBlast => "Attacker:", StepKind.TransformCharacter => "Character:", _ => "Follower:" }, ListCombo(_characters, s.A, v => s.A = v));
+                            add(s.Kind == StepKind.TransformCharacter ? "New Form:" : "Target:", ListCombo(_characters, s.B, v => s.B = v));
                             if (s.Kind == StepKind.FireKiBlast)
                                 add("Speed:", Num(s.C, 1, 1000, v => s.C = v));
                         }, pic1, pic2);
-                        StartAnimPreview(s.A, s.Kind == StepKind.FireKiBlast ? 5 : 0, pic1, null, s.B, 0, pic2);
+                        StartAnimPreview(s.A, s.Kind == StepKind.FireKiBlast ? 5 : 0, pic1, null, s.B, s.Kind == StepKind.TransformCharacter ? 9 : 0, pic2);
                         break;
                     }
 

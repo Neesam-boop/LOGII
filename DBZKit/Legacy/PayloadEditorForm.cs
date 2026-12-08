@@ -202,7 +202,7 @@ namespace Legacy
                 _script.ReadOnly = false;
                 _visualBuilder.LoadFromCode(_shown.Text, _romForPreview, false, _layoutOffset);
                 _unlockScriptBtn.Visible = false;
-                SetStatus("Script unlocked for editing.");
+                SetStatus("Script unlocked for editing.", isError: false);
             };
             bar.Controls.Add(_status);
             bar.Controls.Add(_unlockScriptBtn);
