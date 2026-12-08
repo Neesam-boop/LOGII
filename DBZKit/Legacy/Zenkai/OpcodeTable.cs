@@ -124,7 +124,7 @@ namespace Legacy.Zenkai
             new(80, "SetCharacterFlag_Bit1", 1),
             new(81, "ClearCharacterFlag_Bit1", 1),
             new(82, "SetCharacterFlag_Bit5", 1),
-            new(83, "SetCharacterFlag_Dynamic", 2),
+            new(83, "SetCharacterSpecialAttack", 2),
             new(84, "TriggerMapEvent", 1),
             new(85, "DrawBossHealthBar", 1, "sub_800AB1A"),
             new(86, "SetPlayerVisible", 1),
@@ -209,9 +209,14 @@ namespace Legacy.Zenkai
 
         // Name is not unique (index 87 and 92 are both "SpawnItem", same handler address
         // per BytecodeVM_OpCodes.md) -- assembling by name uses the FIRST/lowest index.
-        internal static readonly Dictionary<string, OpcodeInfo> NameMap = ByIndex
-            .GroupBy(o => o.Name)
-            .ToDictionary(g => g.Key, g => g.OrderBy(o => o.Index).First());
+        internal static readonly Dictionary<string, OpcodeInfo> NameMap = BuildNameMap();
+
+        private static Dictionary<string, OpcodeInfo> BuildNameMap()
+        {
+            var map = ByIndex.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.OrderBy(o => o.Index).First());
+            map["SetCharacterFlag_Dynamic"] = IndexMap[83];
+            return map;
+        }
 
         /// <summary>
         /// Resolves a typed opcode name the same way a human reader would, not just an

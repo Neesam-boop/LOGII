@@ -434,9 +434,9 @@ namespace Legacy.Zenkai
                 case ZenkaiParser.CondVarContext cv:
                     {
                         string name = cv.IDENT().GetText();
-                        if (!varDefs.TryGetValue(name, out var innerCall))
+                        if (!varDefs.TryGetValue(name, out var innerExpr))
                             throw new ZenkaiAssemblerException($"if ({name}): unknown variable '{name}'");
-                        EmitCall(bytes, innerCall, varDefs);
+                        EmitExpr(bytes, innerExpr, "if", varDefs);
                         break;
                     }
                 case ZenkaiParser.CondCallContext cc:

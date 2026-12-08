@@ -39,6 +39,9 @@ namespace Legacy
             WaitTouchPlayer,
             SetFollow,
             TransformCharacter,
+            SetCharHp,
+            SetCharEp,
+            SetSpecialAttack,
             PlayDamageEffect,
             FireKiBlast,
             FlashScreenColor,
@@ -143,7 +146,23 @@ namespace Legacy
             new(37, "Item #37"),
         ];
 
-        private static readonly int[] FallbackPlayableSprites = [60, 53, 103, 137, 128, 72];
+        private static readonly (string Name, int Sprite)[] PlayableSlots =
+        [
+            ("Gohan (Playable)", 53),
+            ("Piccolo (Playable)", 103),
+            ("Vegeta (Playable)", 137),
+            ("Trunks (Playable)", 128),
+            ("Goku (Playable)", 60),
+            ("Hercule (Playable)", 72),
+            ("Unknown (Playable)", 60),
+        ];
+
+        private static readonly NamedId[] SpecialAttackTypes =
+        [
+            new(0, "Special Melee Attack"),
+            new(1, "Special Energy Attack 1"),
+            new(2, "Special Energy Attack 2"),
+        ];
 
         private static readonly OpcodeTable.OpcodeInfo[] AllOpcodes = OpcodeTable.ByIndex
             .Where(o => !OpcodeTable.UnusedInGame.Contains(o.Index) && !o.Name.StartsWith("op_unk", StringComparison.Ordinal))
@@ -206,6 +225,9 @@ namespace Legacy
             AddBtn("Wait Touch", () => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = 71 });
             AddBtn("Follow Char", () => new VisualStep { Kind = StepKind.SetFollow, A = 121, B = 128 });
             AddBtn("Transform Char", () => new VisualStep { Kind = StepKind.TransformCharacter, A = 0, B = 61 });
+            AddBtn("Set Char HP", () => new VisualStep { Kind = StepKind.SetCharHp, A = 0, B = 500 });
+            AddBtn("Set Char EP", () => new VisualStep { Kind = StepKind.SetCharEp, A = 1, B = 500 });
+            AddBtn("Special Attack", () => new VisualStep { Kind = StepKind.SetSpecialAttack, A = 0, B = 1 });
             AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.PlayDamageEffect, A = 68 });
             AddBtn("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 });
             AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
@@ -268,13 +290,8 @@ namespace Legacy
         private void BuildCatalogs()
         {
             _characters.Clear();
-            _characters.Add(new NamedId(0, "Active Player (Playable)"));
-            for (int slot = 1; slot <= 6; slot++)
-            {
-                int spr = ResolvePlayableSprite(slot);
-                string baseName = RosterTables.OriginalFormNames.TryGetValue(spr, out var fn) ? fn : $"Playable #{slot}";
-                _characters.Add(new NamedId(slot, $"Playable #{slot} ({baseName})"));
-            }
+            for (int slot = 0; slot <= 6; slot++)
+                _characters.Add(new NamedId(slot, PlayableSlots[slot].Name));
             foreach (var kv in RosterTables.OriginalFormNames.OrderBy(k => k.Key))
                 _characters.Add(new NamedId(kv.Key, kv.Value));
 
@@ -330,20 +347,8 @@ namespace Legacy
 
         private int ResolvePlayableSprite(int id)
         {
-            if (_rom != null && RosterTables.IsSupportedRom(_rom))
-            {
-                try
-                {
-                    var party = RosterTables.ReadDefaultParty(_rom);
-                    var rows = RosterTables.ReadDisplayRows(_rom);
-                    int slot = id == 0 ? 0 : id - 1;
-                    if (slot >= 0 && slot < party.Count && party[slot].DisplayIndex < rows.Count)
-                        return rows[party[slot].DisplayIndex].SpriteId;
-                }
-                catch { }
-            }
-            if (id == 0) return FallbackPlayableSprites[0];
-            if (id is >= 1 and <= 6) return FallbackPlayableSprites[id - 1];
+            if (id is >= 0 and <= 6)
+                return PlayableSlots[id].Sprite;
             return id;
         }
 
@@ -401,6 +406,9 @@ namespace Legacy
             StepKind.WaitTouchPlayer => $"Wait Touch Player: {CharName(s.A)}",
             StepKind.SetFollow => $"Follow: {CharName(s.A)} -> {CharName(s.B)}",
             StepKind.TransformCharacter => $"Transform: {CharName(s.A)} -> {CharName(s.B)}",
+            StepKind.SetCharHp => $"Set Char HP: {CharName(s.A)} -> {s.B}",
+            StepKind.SetCharEp => $"Set Char EP: {CharName(s.A)} -> {s.B}",
+            StepKind.SetSpecialAttack => $"Special Attack: {CharName(s.A)} -> {(SpecialAttackTypes.FirstOrDefault(x => x.Id == s.B)?.Name ?? $"Type #{s.B}")}",
             StepKind.PlayDamageEffect => $"Damage Effect: {CharName(s.A)}",
             StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
@@ -537,8 +545,34 @@ namespace Legacy
                     case StepKind.SetFollow:
                         lines.Add($"{pad}SetEntityFollow({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
                         break;
-                    case StepKind.TransformCharacter:
+                    case StepKind.SetCharHp:
+                case StepKind.SetCharEp:
+                case StepKind.SetSpecialAttack:
+                    {
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
+                        {
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            if (s.Kind == StepKind.SetSpecialAttack)
+                                add("Special Attack:", ArrayCombo(SpecialAttackTypes, s.B, v => s.B = v));
+                            else
+                                add(s.Kind == StepKind.SetCharHp ? "HP:" : "EP:", Num(s.B, 0, 65535, v => s.B = v));
+                        }, pic);
+                        StartAnimPreview(s.A, 0, pic);
+                        break;
+                    }
+
+                case StepKind.TransformCharacter:
                         lines.Add($"{pad}SetCharacterTransformation({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
+                        break;
+                    case StepKind.SetCharHp:
+                        lines.Add($"{pad}SetCharHP({s.A}, {s.B}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SetCharEp:
+                        lines.Add($"{pad}SetCharEP({s.A}, {s.B}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SetSpecialAttack:
+                        lines.Add($"{pad}SetCharacterSpecialAttack({s.A}, {s.B}); // {CharName(s.A)}");
                         break;
                     case StepKind.PlayDamageEffect:
                         lines.Add($"{pad}PlayDamageEffect({s.A}); // {CharName(s.A)}");
@@ -792,6 +826,10 @@ namespace Legacy
                     ("EntityWaitTouchPlayer", 1) => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = args[0] },
                     ("SetEntityFollow", 2) => new VisualStep { Kind = StepKind.SetFollow, A = args[0], B = args[1] },
                     ("SetCharacterTransformation", 2) => new VisualStep { Kind = StepKind.TransformCharacter, A = args[0], B = args[1] },
+                    ("SetCharHP", 2) => new VisualStep { Kind = StepKind.SetCharHp, A = args[0], B = args[1] },
+                    ("SetCharEP", 2) => new VisualStep { Kind = StepKind.SetCharEp, A = args[0], B = args[1] },
+                    ("SetCharacterSpecialAttack", 2) => new VisualStep { Kind = StepKind.SetSpecialAttack, A = args[0], B = args[1] },
+                    ("SetCharacterFlag_Dynamic", 2) => new VisualStep { Kind = StepKind.SetSpecialAttack, A = args[0], B = args[1] },
                     ("PlayDamageEffect", 1) => new VisualStep { Kind = StepKind.PlayDamageEffect, A = args[0] },
                     ("NPCFireKiBlastAtEntity", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
                     ("FlashScreenColor", 5) => new VisualStep { Kind = StepKind.FlashScreenColor, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
