@@ -927,12 +927,9 @@ namespace Dragon_Radar
                     if (topLayer < 0) continue;
                     using var brush = new SolidBrush(Color.FromArgb(55, bgColors[topLayer]));
                     g.FillRectangle(brush, x, y, TileSize, TileSize);
-                    if (_zoom >= 1.5f)
-                    {
-                        g.FillRectangle(bgBrush, x, y, 6, 7);
-                        using var txtBrush = new SolidBrush(bgColors[topLayer]);
-                        g.DrawString(topLayer.ToString(), font, txtBrush, x - 1, y - 1);
-                    }
+                    g.FillRectangle(bgBrush, x, y, 7, 7);
+                    using var txtBrush = new SolidBrush(bgColors[topLayer]);
+                    g.DrawString(topLayer.ToString(), font, txtBrush, x - 1, y - 1);
                 }
             }
         }
