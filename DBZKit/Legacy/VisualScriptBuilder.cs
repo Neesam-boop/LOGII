@@ -634,8 +634,9 @@ namespace Legacy
             _steps.Clear();
             HasUnparsedCode = false;
 
-            // Expand single-line `{ stmt; }` blocks into separate lines for visual step parsing.
-            var expandedLines = new List<string>();
+            // Normalize Allman (`if (cond)\n{`), K&R (`if (cond) {`), inline (`if (cond) { stmt; }`),
+            // and braceless (`if (cond)\n  stmt;`) blocks into uniform tokens for visual steps.
+            var rawLines = new List<string>();
             foreach (var rawLine in (code ?? "").Split('\n'))
             {
                 string line = Regex.Replace(rawLine, @"//.*$", "").Trim();
@@ -643,12 +644,91 @@ namespace Legacy
                 var inlineIf = Regex.Match(line, @"^(if\s*\(.+\)\s*\{)\s*(.+?)\s*(\})$");
                 if (inlineIf.Success)
                 {
-                    expandedLines.Add(inlineIf.Groups[1].Value);
-                    expandedLines.Add(inlineIf.Groups[2].Value);
-                    expandedLines.Add(inlineIf.Groups[3].Value);
+                    rawLines.Add(inlineIf.Groups[1].Value);
+                    rawLines.Add(inlineIf.Groups[2].Value);
+                    rawLines.Add(inlineIf.Groups[3].Value);
                     continue;
                 }
-                expandedLines.Add(line);
+                var inlineBraceless = Regex.Match(line, @"^(if\s*\(.+\))\s+(.+;)$");
+                if (inlineBraceless.Success)
+                {
+                    rawLines.Add(inlineBraceless.Groups[1].Value);
+                    rawLines.Add(inlineBraceless.Groups[2].Value);
+                    continue;
+                }
+                rawLines.Add(line);
+            }
+
+            var expandedLines = new List<string>();
+            var autoCloseAfterNext = new Stack<bool>();
+            for (int li = 0; li < rawLines.Count; li++)
+            {
+                string cur = rawLines[li];
+                // Merge `} else {` / `}` + `else` + `{`
+                if (cur == "}" && li + 1 < rawLines.Count && (rawLines[li + 1] == "else" || Regex.IsMatch(rawLines[li + 1], @"^else\s*\{$")))
+                {
+                    if (rawLines[li + 1] == "else" && li + 2 < rawLines.Count && rawLines[li + 2] == "{")
+                    {
+                        expandedLines.Add("} else {");
+                        li += 2;
+                    }
+                    else if (Regex.IsMatch(rawLines[li + 1], @"^else\s*\{$"))
+                    {
+                        expandedLines.Add("} else {");
+                        li += 1;
+                    }
+                    else
+                    {
+                        // `} else` followed by braceless single statement
+                        expandedLines.Add("} else {");
+                        autoCloseAfterNext.Push(true);
+                        li += 1;
+                    }
+                    continue;
+                }
+
+                // Allman `if (cond)` + `{` on next line
+                var bareIf = Regex.Match(cur, @"^if\s*\((.+)\)$");
+                if (bareIf.Success)
+                {
+                    expandedLines.Add($"if ({bareIf.Groups[1].Value}) {{");
+                    if (li + 1 < rawLines.Count && rawLines[li + 1] == "{")
+                        li += 1;
+                    else
+                        autoCloseAfterNext.Push(true);
+                    continue;
+                }
+
+                // Standalone `else` + `{` on next line or braceless statement
+                if (cur == "else")
+                {
+                    if (autoCloseAfterNext.Count > 0 && autoCloseAfterNext.Peek())
+                        autoCloseAfterNext.Pop();
+                    expandedLines.Add("} else {");
+                    if (li + 1 < rawLines.Count && rawLines[li + 1] == "{")
+                        li += 1;
+                    else
+                        autoCloseAfterNext.Push(true);
+                    continue;
+                }
+
+                if (Regex.IsMatch(cur, @"^else\s*\{$"))
+                {
+                    if (autoCloseAfterNext.Count > 0 && autoCloseAfterNext.Peek())
+                        autoCloseAfterNext.Pop();
+                    expandedLines.Add("} else {");
+                    continue;
+                }
+
+                expandedLines.Add(cur);
+                if (autoCloseAfterNext.Count > 0 && autoCloseAfterNext.Peek() && cur != "{" && cur != "}")
+                {
+                    autoCloseAfterNext.Pop();
+                    // Only emit `}` if the next line isn't `else` (which merges into `} else {`)
+                    bool nextIsElse = li + 1 < rawLines.Count && (rawLines[li + 1] == "else" || Regex.IsMatch(rawLines[li + 1], @"^else\s*\{$"));
+                    if (!nextIsElse)
+                        expandedLines.Add("}");
+                }
             }
 
             foreach (var line in expandedLines)
@@ -1286,7 +1366,7 @@ namespace Legacy
                     fadeCombo.SelectedIndex = Math.Clamp(s.A, 0, 3);
                     fadeCombo.SelectedIndexChanged += (_, _) => { s.A = fadeCombo.SelectedIndex; RefreshList(idx); EmitCode(); };
                     AddRow("Effect:", fadeCombo);
-                    AddRow("Speed:", Num(s.B, 1, 32, v => s.B = v));
+                    AddRow("Speed:", Num(s.B, 0, 65535, v => s.B = v));
                     break;
 
                 case StepKind.Camera:
@@ -1299,7 +1379,7 @@ namespace Legacy
                     {
                         AddRow("Target X:", Num(s.A, 0, 4096, v => s.A = v));
                         AddRow("Target Y:", Num(s.B, 0, 4096, v => s.B = v));
-                        AddRow("Speed:", Num(s.C, 1, 32, v => s.C = v));
+                        AddRow("Speed:", Num(s.C, 0, 65535, v => s.C = v));
                     }
                     else
                     {
