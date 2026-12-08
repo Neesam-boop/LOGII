@@ -5842,7 +5842,7 @@ namespace Dragon_Radar
             }
 
             var args = microArgs != null
-                ? $"--micro-edit --rom=\"{tempRomPath}\" {microArgs}"
+                ? $"--micro-edit --rom=\"{tempRomPath}\" {microArgs}" + (_currentMapOffset > 0 ? $" --layout=0x{_currentMapOffset:X}" : "")
                 : $"--rom=\"{tempRomPath}\" --zone={_currentEntry.Zone} --area={_currentEntry.Area}";
             if (microArgs == null && focusAddr != null) args += $" --focus=0x{focusAddr.Value:X8}";
 

@@ -69,6 +69,8 @@ namespace Legacy
         private readonly DialogPreviewControl _preview = new();
         private readonly Panel _previewHolder = new() { Dock = DockStyle.Bottom, Height = 380, Visible = false };
         private readonly byte[]? _romForPreview;
+        private readonly int _layoutOffset;
+        private readonly Button _unlockScriptBtn = new() { Text = "Unlock Editing", AutoSize = true, Dock = DockStyle.Left, Visible = false };
         private readonly Dictionary<byte, (Bitmap? Image, string What)> _portraits = [];
 
         private Step? _shown;
@@ -85,9 +87,10 @@ namespace Legacy
         private readonly NumericUpDown _jumpTo = new() { Minimum = 0, Maximum = 511, Width = 60, Location = new Point(300, 5), Enabled = false };
 
         public PayloadEditorForm(string title, List<Step> steps, bool rawScript, string? warning,
-            Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null)
+            Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null, int layoutOffset = 0)
         {
             _romForPreview = romForPreview;
+            _layoutOffset = layoutOffset;
             _steps = steps;
             _rawScript = rawScript;
             _commit = commit;
@@ -177,7 +180,7 @@ namespace Legacy
             {
                 if (_loading || _shown is not { IsScript: true, IsLocked: false }) return;
                 if (_scriptTabs.SelectedIndex == 0)
-                    _visualBuilder.LoadFromCode(_script.Text, _romForPreview, _shown.ScriptReadOnly);
+                    _visualBuilder.LoadFromCode(_script.Text, _romForPreview, _shown.ScriptReadOnly, _layoutOffset);
             };
             right.Controls.Add(_scriptTabs);
             right.Controls.Add(_messagePanel);
@@ -192,7 +195,17 @@ namespace Legacy
             var cancel = new Button { Text = "Cancel", Width = 90, Dock = DockStyle.Right };
             cancel.Click += (_, _) => Close();
             var bar = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(6) };
+            _unlockScriptBtn.Click += (_, _) =>
+            {
+                if (_shown == null || !_shown.IsScript) return;
+                _shown.ScriptReadOnly = false;
+                _script.ReadOnly = false;
+                _visualBuilder.LoadFromCode(_shown.Text, _romForPreview, false, _layoutOffset);
+                _unlockScriptBtn.Visible = false;
+                SetStatus("Script unlocked for editing.");
+            };
             bar.Controls.Add(_status);
+            bar.Controls.Add(_unlockScriptBtn);
             bar.Controls.Add(check);
             bar.Controls.Add(cancel);
             bar.Controls.Add(apply);
@@ -399,13 +412,15 @@ namespace Legacy
                 _script.ReadOnly = false;
                 _script.Text = _shown.Text;
                 _script.ReadOnly = _shown.ScriptReadOnly;
-                _visualBuilder.LoadFromCode(_shown.Text, _romForPreview, _shown.ScriptReadOnly);
+                _visualBuilder.LoadFromCode(_shown.Text, _romForPreview, _shown.ScriptReadOnly, _layoutOffset);
                 _scriptTabs.SelectedIndex = _visualBuilder.HasUnparsedCode ? 1 : 0;
+                _unlockScriptBtn.Visible = _shown.ScriptReadOnly;
                 if (_shown.ScriptReadOnly)
-                    SetStatus("This script uses something the script editor can't write back yet, so it is read-only here and kept exactly as it is. It can still be moved or removed.", isError: true);
+                    SetStatus("This script is read-only (some syntax may not round-trip). Click 'Unlock Editing' to edit anyway.", isError: true);
             }
             else
             {
+                _unlockScriptBtn.Visible = false;
                 _message.Text = _shown.Text;
                 _character.Value = _shown.Character;
                 _position.SelectedIndex = (int)_shown.Position;

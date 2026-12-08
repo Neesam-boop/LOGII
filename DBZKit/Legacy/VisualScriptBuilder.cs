@@ -1,16 +1,17 @@
 using System.Media;
 using System.Text.RegularExpressions;
+using DrGero;
 using DrGero.Engine;
 using DrGero.IO;
+using DrGero.Rendering;
 using Legacy.Zenkai;
 
 namespace Legacy
 {
     /// <summary>
-    /// A no-code visual step list for Zenkai scripts: pick actions (Play Animation with live
-    /// animated preview, Play Audio with Play SFX button, Set Facing, Story Flag, Spawn Item,
-    /// Warp, Wait, Fade, Camera, Go to Step, or any opcode from OpcodeTable) from dropdowns
-    /// with zero typing, and generate valid Zenkai code.
+    /// A no-code visual step list for Zenkai scripts: pick actions, characters (0..6 playable
+    /// and 7+ sprites), enemies, items, decorations, SFX, music, and If/Else blocks from
+    /// dropdowns with zero typing, live sprite/item/decoration/enemy previews, and audio playback.
     /// </summary>
     internal sealed class VisualScriptBuilder : UserControl
     {
@@ -28,17 +29,36 @@ namespace Legacy
             PlayAnimation,
             SetActiveNpc,
             WalkToPosition,
+            FlyToPosition,
             SetFacing,
             DespawnNpc,
+            FindCharacter,
+            SpawnCharacter,
+            SetPositionInstant,
+            SetVelocity,
+            WaitTouchPlayer,
+            SetFollow,
+            PlayDamageEffect,
+            FireKiBlast,
+            FlashScreenColor,
+            RegisterScouter,
+            DrawBossHealthBar,
+            RemoveDecoration,
             StoryFlag,
             SpawnItem,
+            RemoveItem,
             PlayAudio,
+            PlaySfxChar,
+            PlayMusic,
             WarpToMap,
             WaitFrames,
             PlayerVisible,
             FadeScreen,
             Camera,
             GoToStep,
+            IfStart,
+            ElseBlock,
+            EndIf,
             CustomOpcode,
         }
 
@@ -48,6 +68,7 @@ namespace Legacy
             public int A, B, C, D, E;
             public bool Flag;
             public string OpcodeName = "";
+            public string TextArg = "";
             public int[] Args = Array.Empty<int>();
         }
 
@@ -85,7 +106,7 @@ namespace Legacy
             new(3, "Right"),
         ];
 
-        private static readonly NamedId[] CommonItems =
+        private static readonly NamedId[] FallbackItems =
         [
             new(1, "Senzu Bean"),
             new(2, "+1 STR Capsule"),
@@ -104,7 +125,10 @@ namespace Legacy
             new(15, "Medium EP Capsule"),
             new(16, "Large EP Capsule"),
             new(21, "Herb"),
+            new(37, "Item #37"),
         ];
+
+        private static readonly int[] FallbackPlayableSprites = [60, 53, 103, 137, 128, 72];
 
         private static readonly OpcodeTable.OpcodeInfo[] AllOpcodes = OpcodeTable.ByIndex
             .Where(o => !OpcodeTable.UnusedInGame.Contains(o.Index) && !o.Name.StartsWith("op_unk", StringComparison.Ordinal))
@@ -114,23 +138,31 @@ namespace Legacy
             .ToArray();
 
         private readonly List<NamedId> _characters = new();
+        private readonly List<NamedId> _items = new(FallbackItems);
+        private readonly List<NamedId> _enemies = new();
+        private readonly List<NamedId> _scouters = new();
         private readonly List<VisualStep> _steps = new();
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 235, Padding = new Padding(8), BorderStyle = BorderStyle.FixedSingle };
+        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 250, Padding = new Padding(8), BorderStyle = BorderStyle.FixedSingle };
         private readonly Label _banner = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4), ForeColor = Color.DarkGoldenrod, Visible = false };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 160 };
         private readonly List<Bitmap> _animFrames = new();
+        private readonly List<Bitmap> _animFrames2 = new();
         private PictureBox? _animPreviewBox;
+        private PictureBox? _animPreviewBox2;
         private int _animTick;
+        private SoundPlayer? _activePlayer;
+        private MemoryStream? _activeAudioStream;
         private ROM? _rom;
+        private int _layoutOffset;
         private bool _updatingUi;
         private bool _readOnly;
 
         public VisualScriptBuilder()
         {
-            BuildCharacterCatalog();
+            BuildCatalogs();
             _animTimer.Tick += (_, _) => StepAnimPreview();
-            Disposed += (_, _) => StopAnimPreview();
+            Disposed += (_, _) => { StopAnimPreview(); StopAudio(); };
 
             var addBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
             void AddBtn(string text, Func<VisualStep> factory)
@@ -146,19 +178,38 @@ namespace Legacy
                 addBar.Controls.Add(btn);
             }
 
-            AddBtn("Play Animation", () => new VisualStep { Kind = StepKind.PlayAnimation, A = 132, B = 4, Flag = true });
+            AddBtn("Play Animation", () => new VisualStep { Kind = StepKind.PlayAnimation, A = 0, B = 4, Flag = true });
             AddBtn("Set Active NPC", () => new VisualStep { Kind = StepKind.SetActiveNpc, A = 60 });
             AddBtn("Walk To", () => new VisualStep { Kind = StepKind.WalkToPosition, A = 60, B = 112, C = 144 });
-            AddBtn("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 0 });
+            AddBtn("Fly To", () => new VisualStep { Kind = StepKind.FlyToPosition, A = 128, B = 88, C = 200 });
+            AddBtn("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 1 });
             AddBtn("Disappear", () => new VisualStep { Kind = StepKind.DespawnNpc, A = 60 });
+            AddBtn("Find Char", () => new VisualStep { Kind = StepKind.FindCharacter, A = 0 });
+            AddBtn("Spawn Char", () => new VisualStep { Kind = StepKind.SpawnCharacter, A = 44, B = 45, C = 767 });
+            AddBtn("Set Pos Instant", () => new VisualStep { Kind = StepKind.SetPositionInstant, A = 0, B = 121, C = 108 });
+            AddBtn("Set Velocity", () => new VisualStep { Kind = StepKind.SetVelocity, A = 71, B = 0, C = 0 });
+            AddBtn("Wait Touch", () => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = 71 });
+            AddBtn("Follow Char", () => new VisualStep { Kind = StepKind.SetFollow, A = 121, B = 128 });
+            AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.PlayDamageEffect, A = 68 });
+            AddBtn("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 });
+            AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
+            AddBtn("Boss HP Bar", () => new VisualStep { Kind = StepKind.DrawBossHealthBar, A = 48 });
+            AddBtn("Scouter Entry", () => new VisualStep { Kind = StepKind.RegisterScouter, A = 0 });
+            AddBtn("Remove Decor", () => new VisualStep { Kind = StepKind.RemoveDecoration, A = 0 });
             AddBtn("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 });
             AddBtn("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 });
+            AddBtn("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 });
+            AddBtn("Play SFX", () => new VisualStep { Kind = StepKind.PlaySfxChar, A = 71, B = 35 });
             AddBtn("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 });
-            AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 1, C = 1, D = 200, E = 160 });
+            AddBtn("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 });
+            AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true });
             AddBtn("Wait", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 });
             AddBtn("Player Show/Hide", () => new VisualStep { Kind = StepKind.PlayerVisible, A = 1 });
             AddBtn("Fade Screen", () => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = 4 });
             AddBtn("Camera", () => new VisualStep { Kind = StepKind.Camera, A = 0, B = 0, C = 4, Flag = false });
+            AddBtn("If ...", () => new VisualStep { Kind = StepKind.IfStart, A = 0, B = 0 });
+            AddBtn("Else", () => new VisualStep { Kind = StepKind.ElseBlock });
+            AddBtn("End If", () => new VisualStep { Kind = StepKind.EndIf });
             AddBtn("Go to Step", () => new VisualStep { Kind = StepKind.GoToStep, A = 1 });
             AddBtn("Other Opcode", () => new VisualStep { Kind = StepKind.CustomOpcode, OpcodeName = AllOpcodes[0].Name, Args = new int[Math.Max(0, AllOpcodes[0].Arity)] });
 
@@ -180,30 +231,165 @@ namespace Legacy
             Controls.Add(_editorHost);
         }
 
-        private void BuildCharacterCatalog()
+        private static Config.Game AlfeGame() => new()
         {
-            _characters.Add(new NamedId(0, "Active Player / Self"));
+            GAME_CODE = "ALFE",
+            MapEntriesOffset = 0x409368,
+            MapEntryCount = 327,
+            BGPaletteOffset = 0x1DA4C8,
+            OBJPaletteOffset = 0x1DA6C8,
+            MenuPaletteOffset = 0x1D4F50,
+            CharacterSpriteIndexOffset = 0x3B4E74,
+            TileAtlasOffset = 0x4DF574,
+            DefaultCharStats = 0x1D9548,
+            ScouterTableOffset = 0x6F8E40,
+            ScouterCount = 128,
+            ScouterStatsOffset = 0x6D56AC,
+            ItemTableOffset = 0x6ADE24,
+            ItemCount = 50,
+        };
+
+        private void BuildCatalogs()
+        {
+            _characters.Clear();
+            _characters.Add(new NamedId(0, "Active Player (Playable)"));
+            for (int slot = 1; slot <= 6; slot++)
+            {
+                int spr = ResolvePlayableSprite(slot);
+                string baseName = RosterTables.OriginalFormNames.TryGetValue(spr, out var fn) ? fn : $"Playable #{slot}";
+                _characters.Add(new NamedId(slot, $"Playable #{slot} ({baseName})"));
+            }
             foreach (var kv in RosterTables.OriginalFormNames.OrderBy(k => k.Key))
                 _characters.Add(new NamedId(kv.Key, kv.Value));
-            for (int id = 1; id <= 160; id++)
+
+            var game = _rom != null ? AlfeGame() : null;
+            for (int id = 7; id <= 180; id++)
             {
                 if (RosterTables.OriginalFormNames.ContainsKey(id)) continue;
-                _characters.Add(new NamedId(id, $"Character / Sprite #{id}"));
+                string? scouterName = _rom != null && game != null ? ScouterNames.ForSprite(_rom, game, id) : null;
+                _characters.Add(new NamedId(id, scouterName != null ? $"{scouterName} (Sprite #{id})" : $"Character / Sprite #{id}"));
             }
+
+            _items.Clear();
+            if (_rom != null && Items.IsSupported(_rom))
+            {
+                foreach (var it in Items.ReadAll(_rom))
+                    _items.Add(new NamedId(it.Id, string.IsNullOrWhiteSpace(it.Name) ? $"Item #{it.Id}" : it.Name));
+            }
+            else
+            {
+                _items.AddRange(FallbackItems);
+            }
+
+            _enemies.Clear();
+            if (_rom != null && game != null)
+            {
+                for (int i = 0; i < 128; i++)
+                {
+                    var e = EnemyStats.Read(_rom, game, i);
+                    if (e == null) break;
+                    string? nm = EnemyStats.Name(_rom, game, e.Value);
+                    _enemies.Add(new NamedId(i, nm ?? $"Enemy #{i}"));
+                }
+            }
+            if (_enemies.Count == 0)
+            {
+                for (int i = 0; i < 110; i++) _enemies.Add(new NamedId(i, $"Enemy #{i}"));
+            }
+
+            _scouters.Clear();
+            if (_rom != null && game != null)
+            {
+                for (int i = 0; i < game.ScouterCount; i++)
+                {
+                    string? nm = ScouterNames.Entry(_rom, game, i);
+                    _scouters.Add(new NamedId(i, nm ?? $"Scouter #{i}"));
+                }
+            }
+            if (_scouters.Count == 0)
+            {
+                for (int i = 0; i < 128; i++) _scouters.Add(new NamedId(i, $"Scouter #{i}"));
+            }
+        }
+
+        private int ResolvePlayableSprite(int id)
+        {
+            if (_rom != null && RosterTables.IsSupportedRom(_rom))
+            {
+                try
+                {
+                    var party = RosterTables.ReadDefaultParty(_rom);
+                    var rows = RosterTables.ReadDisplayRows(_rom);
+                    int slot = id == 0 ? 0 : id - 1;
+                    if (slot >= 0 && slot < party.Count && party[slot].DisplayIndex < rows.Count)
+                        return rows[party[slot].DisplayIndex].SpriteId;
+                }
+                catch { }
+            }
+            if (id == 0) return FallbackPlayableSprites[0];
+            if (id is >= 1 and <= 6) return FallbackPlayableSprites[id - 1];
+            return id;
+        }
+
+        private int ResolveEnemySprite(int enemyStatId)
+        {
+            if (_rom == null) return -1;
+            var game = AlfeGame();
+            if (game.ScouterTableOffset <= 0) return -1;
+            for (int i = 0; i < game.ScouterCount; i++)
+            {
+                int at = game.ScouterTableOffset + i * 20;
+                if (at + 20 > _rom.Length) break;
+                int statIdx = BitConverter.ToInt32(_rom.ReadBytesAt(at + 16, 4));
+                int sprId = BitConverter.ToInt32(_rom.ReadBytesAt(at + 8, 4));
+                if (statIdx == enemyStatId && sprId > 0) return sprId;
+            }
+            return -1;
+        }
+
+        private int ResolveScouterSprite(int scouterIndex)
+        {
+            if (_rom == null) return ResolvePlayableSprite(scouterIndex);
+            var game = AlfeGame();
+            if (scouterIndex >= 0 && scouterIndex < game.ScouterCount)
+            {
+                int at = game.ScouterTableOffset + scouterIndex * 20;
+                if (at + 20 <= _rom.Length)
+                {
+                    int sprId = BitConverter.ToInt32(_rom.ReadBytesAt(at + 8, 4));
+                    if (sprId > 0) return sprId;
+                }
+            }
+            return ResolvePlayableSprite(scouterIndex);
         }
 
         private string CharName(int id) => _characters.FirstOrDefault(c => c.Id == id)?.Name ?? $"Sprite #{id}";
         private static string PoseName(int id) => Poses.FirstOrDefault(p => p.Id == id)?.Name ?? $"Pose #{id}";
         private static string DirName(int id) => Directions.FirstOrDefault(d => d.Id == id)?.Name ?? $"Dir #{id}";
-        private static string ItemName(int id) => CommonItems.FirstOrDefault(i => i.Id == id)?.Name ?? $"Item #{id}";
+        private string ItemName(int id) => _items.FirstOrDefault(i => i.Id == id)?.Name ?? $"Item #{id}";
+        private string EnemyName(int id) => _enemies.FirstOrDefault(e => e.Id == id)?.Name ?? $"Enemy #{id}";
+        private string ScouterName(int id) => _scouters.FirstOrDefault(s => s.Id == id)?.Name ?? $"Scouter #{id}";
 
         private string Describe(VisualStep s) => s.Kind switch
         {
             StepKind.PlayAnimation => $"Play Animation: {CharName(s.A)}  ->  {PoseName(s.B)}" + (s.Flag ? "" : " (no wait)"),
             StepKind.SetActiveNpc => $"Set Active NPC: {CharName(s.A)}",
             StepKind.WalkToPosition => $"Walk To: {CharName(s.A)}  ->  ({s.B}, {s.C})",
+            StepKind.FlyToPosition => $"Fly To: {CharName(s.A)}  ->  ({s.B}, {s.C})",
             StepKind.SetFacing => $"Set Facing: {CharName(s.A)}  ->  {DirName(s.B)}",
             StepKind.DespawnNpc => $"Disappear Character: {CharName(s.A)}",
+            StepKind.FindCharacter => $"Find Character: {CharName(s.A)}",
+            StepKind.SpawnCharacter => $"Spawn Character: {CharName(s.A)} at ({s.B}, {s.C})",
+            StepKind.SetPositionInstant => $"Set Pos Instant: {CharName(s.A)} -> ({s.B}, {s.C})",
+            StepKind.SetVelocity => $"Set Velocity: {CharName(s.A)} -> ({s.B}, {s.C})",
+            StepKind.WaitTouchPlayer => $"Wait Touch Player: {CharName(s.A)}",
+            StepKind.SetFollow => $"Follow: {CharName(s.A)} -> {CharName(s.B)}",
+            StepKind.PlayDamageEffect => $"Damage Effect: {CharName(s.A)}",
+            StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
+            StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
+            StepKind.RegisterScouter => $"Register Scouter: {ScouterName(s.A)}",
+            StepKind.DrawBossHealthBar => $"Boss Health Bar: {EnemyName(s.A)}",
+            StepKind.RemoveDecoration => $"Remove Decoration: #{s.A}",
             StepKind.StoryFlag => s.B switch
             {
                 0 => $"Set Story Flag {s.A}",
@@ -212,13 +398,24 @@ namespace Legacy
                 _ => $"Condition: Story Flag {s.A} is NOT set",
             },
             StepKind.SpawnItem => $"Spawn Item: {ItemName(s.A)}",
+            StepKind.RemoveItem => $"Remove Item: {ItemName(s.A)}",
             StepKind.PlayAudio => $"Play Audio: Sound #{s.A}",
-            StepKind.WarpToMap => $"Warp to Zone {s.A} Area {s.B} v{s.C} at ({s.D}, {s.E})",
+            StepKind.PlaySfxChar => $"Play SFX: {CharName(s.A)}, Sound #{s.B}",
+            StepKind.PlayMusic => $"Play Music: Track #{s.A}",
+            StepKind.WarpToMap => $"Warp ({(s.Flag ? "With" : "No")} Entities): Z{s.A} A{s.B} v{s.C} at ({s.D}, {s.E})",
             StepKind.WaitFrames => $"Wait {s.A} frames (~{s.A / 60.0:0.0}s)",
             StepKind.PlayerVisible => s.A != 0 ? "Show Player" : "Hide Player",
             StepKind.FadeScreen => (s.A switch { 1 => "Fade From White", 2 => "Fade To White", 3 => "White Fade Out", _ => "Fade Out" }) + $" (speed {s.B})",
             StepKind.Camera => s.Flag ? $"Pan Camera to ({s.A}, {s.B}) speed {s.C}" : $"Center Camera on {CharName(s.A)}",
             StepKind.GoToStep => $"Go to Dialogue Step {s.A}",
+            StepKind.IfStart => s.B switch
+            {
+                0 => $"If Story Flag {s.A} is SET {{",
+                1 => $"If Story Flag {s.A} is NOT set {{",
+                _ => $"If ({s.TextArg}) {{",
+            },
+            StepKind.ElseBlock => "} Else {",
+            StepKind.EndIf => "} End If",
             StepKind.CustomOpcode => $"{s.OpcodeName}({string.Join(", ", s.Args)})",
             _ => s.Kind.ToString(),
         };
@@ -249,8 +446,17 @@ namespace Legacy
             _updatingUi = true;
             _list.BeginUpdate();
             _list.Items.Clear();
+            int indent = 0;
             for (int i = 0; i < _steps.Count; i++)
-                _list.Items.Add($"{i + 1}. {Describe(_steps[i])}");
+            {
+                var st = _steps[i];
+                if (st.Kind is StepKind.ElseBlock or StepKind.EndIf)
+                    indent = Math.Max(0, indent - 1);
+                string pad = new(' ', indent * 4);
+                _list.Items.Add($"{i + 1}. {pad}{Describe(st)}");
+                if (st.Kind is StepKind.IfStart or StepKind.ElseBlock)
+                    indent++;
+            }
             _list.EndUpdate();
             if (selectIdx >= 0 && selectIdx < _list.Items.Count)
                 _list.SelectedIndex = selectIdx;
@@ -268,77 +474,189 @@ namespace Legacy
         public string GenerateCode()
         {
             var lines = new List<string>();
+            int indent = 0;
             foreach (var s in _steps)
             {
+                if (s.Kind is StepKind.ElseBlock or StepKind.EndIf)
+                    indent = Math.Max(0, indent - 1);
+                string pad = new(' ', indent * 4);
+
                 switch (s.Kind)
                 {
                     case StepKind.PlayAnimation:
                         string fn = s.Flag ? "SetEntityAnimation" : "SetEntityAnimationNoWait";
-                        lines.Add($"{fn}({s.A}, {s.B}); // {CharName(s.A)} - {PoseName(s.B)}");
+                        lines.Add($"{pad}{fn}({s.A}, {s.B}); // {CharName(s.A)} - {PoseName(s.B)}");
                         break;
                     case StepKind.SetActiveNpc:
-                        lines.Add($"SetActiveEntity({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}SetActiveEntity({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.WalkToPosition:
-                        lines.Add($"WalkToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        lines.Add($"{pad}WalkToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.FlyToPosition:
+                        lines.Add($"{pad}FlyToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
                         break;
                     case StepKind.SetFacing:
-                        lines.Add($"SetEntityFacing({s.A}, {s.B}); // {CharName(s.A)} - {DirName(s.B)}");
+                        lines.Add($"{pad}SetEntityFacing({s.A}, {s.B}); // {CharName(s.A)} - {DirName(s.B)}");
                         break;
                     case StepKind.DespawnNpc:
-                        lines.Add($"DespawnEntity({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}DespawnEntity({s.A}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.FindCharacter:
+                        lines.Add($"{pad}FindCharacterEntity({s.A}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SpawnCharacter:
+                        lines.Add($"{pad}SpawnCharacterEntity({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SetPositionInstant:
+                        lines.Add($"{pad}SetEntityPositionInstant({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SetVelocity:
+                        lines.Add($"{pad}EntitySetVelocity({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.WaitTouchPlayer:
+                        lines.Add($"{pad}EntityWaitTouchPlayer({s.A}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.SetFollow:
+                        lines.Add($"{pad}SetEntityFollow({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
+                        break;
+                    case StepKind.PlayDamageEffect:
+                        lines.Add($"{pad}PlayDamageEffect({s.A}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.FireKiBlast:
+                        lines.Add($"{pad}NPCFireKiBlastAtEntity({s.A}, {s.B}, {s.C}); // {CharName(s.A)} -> {CharName(s.B)}");
+                        break;
+                    case StepKind.FlashScreenColor:
+                        lines.Add($"{pad}FlashScreenColor({s.A}, {s.B}, {s.C}, {s.D}, {s.E}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.RegisterScouter:
+                        lines.Add($"{pad}RegisterScouterEntry({s.A}); // {ScouterName(s.A)}");
+                        break;
+                    case StepKind.DrawBossHealthBar:
+                        lines.Add($"{pad}DrawBossHealthBar({s.A}); // {EnemyName(s.A)}");
+                        break;
+                    case StepKind.RemoveDecoration:
+                        lines.Add($"{pad}RemoveDecoration({s.A});");
                         break;
                     case StepKind.StoryFlag:
-                        if (s.B == 0) lines.Add($"SetStoryFlag({s.A});");
-                        else if (s.B == 1) lines.Add($"ClearStoryFlag({s.A});");
-                        else if (s.B == 2) lines.Add($"StackTestStoryFlag({s.A});");
-                        else lines.Add($"StackTestStoryFlagNot({s.A});");
+                        if (s.B == 0) lines.Add($"{pad}SetStoryFlag({s.A});");
+                        else if (s.B == 1) lines.Add($"{pad}ClearStoryFlag({s.A});");
+                        else if (s.B == 2) lines.Add($"{pad}StackTestStoryFlag({s.A});");
+                        else lines.Add($"{pad}StackTestStoryFlagNot({s.A});");
                         break;
                     case StepKind.SpawnItem:
-                        lines.Add($"SpawnItem({s.A}); // {ItemName(s.A)}");
+                        lines.Add($"{pad}SpawnItem({s.A}); // {ItemName(s.A)}");
+                        break;
+                    case StepKind.RemoveItem:
+                        lines.Add($"{pad}RemoveItem({s.A}); // {ItemName(s.A)}");
                         break;
                     case StepKind.PlayAudio:
-                        lines.Add($"PlayAudio({s.A});");
+                        lines.Add($"{pad}PlayAudio({s.A});");
+                        break;
+                    case StepKind.PlaySfxChar:
+                        lines.Add($"{pad}PlaySFX({s.A}, {s.B}); // {CharName(s.A)}");
+                        break;
+                    case StepKind.PlayMusic:
+                        lines.Add($"{pad}PlayMusic({s.A});");
                         break;
                     case StepKind.WarpToMap:
-                        lines.Add($"LoadMapWithEntities({s.A}, {s.B}, {s.C}, {s.D}, {s.E});");
+                        string warpFn = s.Flag ? "WarpToMapWithEntities" : "WarpToMapNoEntities";
+                        lines.Add($"{pad}{warpFn}({s.A}, {s.B}, {s.C}, {s.D}, {s.E});");
                         break;
                     case StepKind.WaitFrames:
-                        lines.Add($"WaitFrames({s.A});");
+                        lines.Add($"{pad}WaitFrames({s.A});");
                         break;
                     case StepKind.PlayerVisible:
-                        lines.Add($"SetPlayerVisible({s.A});");
+                        lines.Add($"{pad}SetPlayerVisible({s.A});");
                         break;
                     case StepKind.FadeScreen:
                         string fadeFn = s.A switch { 1 => "FadeFromWhite", 2 => "FadeToWhite", 3 => "WhiteFadeOut", _ => "FadeOut" };
-                        lines.Add($"{fadeFn}({s.B});");
+                        lines.Add($"{pad}{fadeFn}({s.B});");
                         break;
                     case StepKind.Camera:
-                        if (s.Flag) lines.Add($"PanCameraToPosition({s.A}, {s.B}, {s.C});");
-                        else lines.Add($"CenterCameraOnChar({s.A}); // {CharName(s.A)}");
+                        if (s.Flag) lines.Add($"{pad}PanCameraToPosition({s.A}, {s.B}, {s.C});");
+                        else lines.Add($"{pad}CenterCameraOnChar({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.GoToStep:
-                        lines.Add($"return {s.A};");
+                        lines.Add($"{pad}return {s.A};");
+                        break;
+                    case StepKind.IfStart:
+                        string cond = s.B switch
+                        {
+                            0 => $"StackTestStoryFlag({s.A})",
+                            1 => $"StackTestStoryFlagNot({s.A})",
+                            _ => string.IsNullOrWhiteSpace(s.TextArg) ? "StackTestStoryFlag(0)" : s.TextArg,
+                        };
+                        lines.Add($"{pad}if ({cond}) {{");
+                        indent++;
+                        break;
+                    case StepKind.ElseBlock:
+                        lines.Add($"{pad}}} else {{");
+                        indent++;
+                        break;
+                    case StepKind.EndIf:
+                        lines.Add($"{pad}}}");
                         break;
                     case StepKind.CustomOpcode:
-                        lines.Add($"{s.OpcodeName}({string.Join(", ", s.Args)});");
+                        lines.Add($"{pad}{s.OpcodeName}({string.Join(", ", s.Args)});");
                         break;
                 }
             }
             return string.Join("\r\n", lines);
         }
 
-        public void LoadFromCode(string code, byte[]? romBytes, bool readOnly)
+        public void LoadFromCode(string code, byte[]? romBytes, bool readOnly, int layoutOffset = 0)
         {
             _rom = romBytes != null ? ROM.FromBytes(romBytes) : null;
+            _layoutOffset = layoutOffset;
             _readOnly = readOnly;
+            BuildCatalogs();
             _steps.Clear();
             HasUnparsedCode = false;
 
+            // Expand single-line `{ stmt; }` blocks into separate lines for visual step parsing.
+            var expandedLines = new List<string>();
             foreach (var rawLine in (code ?? "").Split('\n'))
             {
                 string line = Regex.Replace(rawLine, @"//.*$", "").Trim();
                 if (line.Length == 0) continue;
+                var inlineIf = Regex.Match(line, @"^(if\s*\(.+\)\s*\{)\s*(.+?)\s*(\})$");
+                if (inlineIf.Success)
+                {
+                    expandedLines.Add(inlineIf.Groups[1].Value);
+                    expandedLines.Add(inlineIf.Groups[2].Value);
+                    expandedLines.Add(inlineIf.Groups[3].Value);
+                    continue;
+                }
+                expandedLines.Add(line);
+            }
+
+            foreach (var line in expandedLines)
+            {
+                if (Regex.IsMatch(line, @"^\}\s*else\s*\{$") || Regex.IsMatch(line, @"^else\s*\{$"))
+                {
+                    _steps.Add(new VisualStep { Kind = StepKind.ElseBlock });
+                    continue;
+                }
+                if (line == "}")
+                {
+                    _steps.Add(new VisualStep { Kind = StepKind.EndIf });
+                    continue;
+                }
+                var ifM = Regex.Match(line, @"^if\s*\((.+)\)\s*\{$");
+                if (ifM.Success)
+                {
+                    string cond = ifM.Groups[1].Value.Trim();
+                    var fSet = Regex.Match(cond, @"^StackTestStoryFlag\s*\(\s*(\d+)\s*\)$");
+                    var fNot = Regex.Match(cond, @"^StackTestStoryFlagNot\s*\(\s*(\d+)\s*\)$");
+                    if (fSet.Success)
+                        _steps.Add(new VisualStep { Kind = StepKind.IfStart, A = int.Parse(fSet.Groups[1].Value), B = 0 });
+                    else if (fNot.Success)
+                        _steps.Add(new VisualStep { Kind = StepKind.IfStart, A = int.Parse(fNot.Groups[1].Value), B = 1 });
+                    else
+                        _steps.Add(new VisualStep { Kind = StepKind.IfStart, B = 2, TextArg = cond });
+                    continue;
+                }
 
                 var retM = Regex.Match(line, @"^return\s+(\d+)\s*;$");
                 if (retM.Success)
@@ -364,15 +682,33 @@ namespace Legacy
                     ("SetEntityAnimationNoWait", 2) => new VisualStep { Kind = StepKind.PlayAnimation, A = args[0], B = args[1], Flag = false },
                     ("SetActiveEntity", 1) => new VisualStep { Kind = StepKind.SetActiveNpc, A = args[0] },
                     ("WalkToPosition", 3) => new VisualStep { Kind = StepKind.WalkToPosition, A = args[0], B = args[1], C = args[2] },
+                    ("FlyToPosition", 3) => new VisualStep { Kind = StepKind.FlyToPosition, A = args[0], B = args[1], C = args[2] },
                     ("SetEntityFacing", 2) => new VisualStep { Kind = StepKind.SetFacing, A = args[0], B = args[1] },
                     ("DespawnEntity", 1) => new VisualStep { Kind = StepKind.DespawnNpc, A = args[0] },
+                    ("FindCharacterEntity", 1) => new VisualStep { Kind = StepKind.FindCharacter, A = args[0] },
+                    ("SpawnCharacterEntity", 3) => new VisualStep { Kind = StepKind.SpawnCharacter, A = args[0], B = args[1], C = args[2] },
+                    ("SetEntityPositionInstant", 3) => new VisualStep { Kind = StepKind.SetPositionInstant, A = args[0], B = args[1], C = args[2] },
+                    ("EntitySetVelocity", 3) => new VisualStep { Kind = StepKind.SetVelocity, A = args[0], B = args[1], C = args[2] },
+                    ("EntityWaitTouchPlayer", 1) => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = args[0] },
+                    ("SetEntityFollow", 2) => new VisualStep { Kind = StepKind.SetFollow, A = args[0], B = args[1] },
+                    ("PlayDamageEffect", 1) => new VisualStep { Kind = StepKind.PlayDamageEffect, A = args[0] },
+                    ("NPCFireKiBlastAtEntity", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
+                    ("FlashScreenColor", 5) => new VisualStep { Kind = StepKind.FlashScreenColor, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
+                    ("RegisterScouterEntry", 1) => new VisualStep { Kind = StepKind.RegisterScouter, A = args[0] },
+                    ("DrawBossHealthBar", 1) => new VisualStep { Kind = StepKind.DrawBossHealthBar, A = args[0] },
+                    ("RemoveDecoration", 1) => new VisualStep { Kind = StepKind.RemoveDecoration, A = args[0] },
                     ("SetStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 0 },
                     ("ClearStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 1 },
                     ("StackTestStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 2 },
                     ("StackTestStoryFlagNot", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 3 },
                     ("SpawnItem", >= 1) => new VisualStep { Kind = StepKind.SpawnItem, A = args[0] },
+                    ("RemoveItem", >= 1) => new VisualStep { Kind = StepKind.RemoveItem, A = args[0] },
                     ("PlayAudio", 1) => new VisualStep { Kind = StepKind.PlayAudio, A = args[0] },
-                    ("LoadMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
+                    ("PlaySFX", 2) => new VisualStep { Kind = StepKind.PlaySfxChar, A = args[0], B = args[1] },
+                    ("PlayMusic", 1) => new VisualStep { Kind = StepKind.PlayMusic, A = args[0] },
+                    ("WarpToMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
+                    ("LoadMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
+                    ("WarpToMapNoEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = false },
                     ("WaitFrames", 1) => new VisualStep { Kind = StepKind.WaitFrames, A = args[0] },
                     ("SetPlayerVisible", 1) => new VisualStep { Kind = StepKind.PlayerVisible, A = args[0] },
                     ("FadeOut", 1) => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = args[0] },
@@ -392,7 +728,7 @@ namespace Legacy
 
             if (HasUnparsedCode)
             {
-                _banner.Text = "Note: This script contains advanced logic (if/else or labels). Edit it in 'Zenkai Code', or adding steps here will replace it.";
+                _banner.Text = "Note: This script contains labels or advanced expressions. Edit it in 'Zenkai Code', or adding steps here will replace it.";
                 _banner.Visible = true;
             }
             else
@@ -407,39 +743,87 @@ namespace Legacy
         {
             _animTimer.Stop();
             _animPreviewBox = null;
+            _animPreviewBox2 = null;
             foreach (var bmp in _animFrames) bmp.Dispose();
             _animFrames.Clear();
+            foreach (var bmp in _animFrames2) bmp.Dispose();
+            _animFrames2.Clear();
         }
 
-        private void StartAnimPreview(int spriteId, int poseId, PictureBox box, int? dirSlot = null)
+        private List<Bitmap> LoadSpriteFrames(int charOrSpriteId, int poseId, int? dirSlot)
         {
-            StopAnimPreview();
-            if (_rom == null || spriteId <= 0 || poseId < 0) return;
+            var list = new List<Bitmap>();
+            if (_rom == null || charOrSpriteId < 0 || poseId < 0) return list;
+            int spriteId = ResolvePlayableSprite(charOrSpriteId);
+            if (spriteId <= 0) return list;
             try
             {
                 int groupOff = FrameImport.FirstGroup + poseId * FrameImport.GroupSize;
-                int slot = dirSlot is >= 0 and <= 3 && FrameImport.SlotFrameCount(_rom, spriteId, groupOff + dirSlot.Value * 4) > 0 ? dirSlot.Value : Enumerable.Range(0, 4).FirstOrDefault(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) > 0);
+                int slot = dirSlot is >= 0 and <= 3 && FrameImport.SlotFrameCount(_rom, spriteId, groupOff + dirSlot.Value * 4) > 0
+                    ? dirSlot.Value
+                    : Enumerable.Range(0, 4).FirstOrDefault(i => FrameImport.SlotFrameCount(_rom, spriteId, groupOff + i * 4) > 0);
                 int count = FrameImport.SlotFrameCount(_rom, spriteId, groupOff + slot * 4);
                 for (int f = 0; f < count; f++)
                 {
                     if (FrameImport.RenderSlot(_rom, spriteId, groupOff + slot * 4, f) is { } bmp)
-                        _animFrames.Add(bmp);
+                        list.Add(bmp);
                 }
             }
             catch { }
+            return list;
+        }
 
-            if (_animFrames.Count == 0) return;
-            _animPreviewBox = box;
+        private void StartAnimPreview(int charOrSpriteId, int poseId, PictureBox box, int? dirSlot = null,
+            int? charOrSpriteId2 = null, int poseId2 = 0, PictureBox? box2 = null)
+        {
+            StopAnimPreview();
+            _animFrames.AddRange(LoadSpriteFrames(charOrSpriteId, poseId, dirSlot));
+            if (_animFrames.Count > 0)
+            {
+                _animPreviewBox = box;
+                box.Image = _animFrames[0];
+            }
+
+            if (charOrSpriteId2 != null && box2 != null)
+            {
+                _animFrames2.AddRange(LoadSpriteFrames(charOrSpriteId2.Value, poseId2, null));
+                if (_animFrames2.Count > 0)
+                {
+                    _animPreviewBox2 = box2;
+                    box2.Image = _animFrames2[0];
+                }
+            }
+
             _animTick = 0;
-            box.Image = _animFrames[0];
-            if (_animFrames.Count > 1) _animTimer.Start();
+            if (_animFrames.Count > 1 || _animFrames2.Count > 1) _animTimer.Start();
         }
 
         private void StepAnimPreview()
         {
-            if (_animPreviewBox == null || _animFrames.Count <= 1 || !Visible) { _animTimer.Stop(); return; }
-            _animTick = (_animTick + 1) % _animFrames.Count;
-            _animPreviewBox.Image = _animFrames[_animTick];
+            if (!Visible || (_animFrames.Count <= 1 && _animFrames2.Count <= 1)) { _animTimer.Stop(); return; }
+            _animTick++;
+            if (_animPreviewBox != null && _animFrames.Count > 1)
+                _animPreviewBox.Image = _animFrames[_animTick % _animFrames.Count];
+            if (_animPreviewBox2 != null && _animFrames2.Count > 1)
+                _animPreviewBox2.Image = _animFrames2[_animTick % _animFrames2.Count];
+        }
+
+        private void StopAudio()
+        {
+            try { _activePlayer?.Stop(); } catch { }
+            _activePlayer?.Dispose();
+            _activePlayer = null;
+            _activeAudioStream?.Dispose();
+            _activeAudioStream = null;
+        }
+
+        private void PlayWavStream(MemoryStream ms)
+        {
+            StopAudio();
+            ms.Position = 0;
+            _activeAudioStream = ms;
+            _activePlayer = new SoundPlayer(ms);
+            _activePlayer.Play();
         }
 
         private void PlaySfx(int sfxId)
@@ -464,33 +848,89 @@ namespace Legacy
                     return;
                 }
 
-                // Wrap signed 8-bit GBA PCM into an unsigned 8-bit WAV stream for SoundPlayer.
-                using var ms = new MemoryStream(44 + pcm.Length);
-                using var bw = new BinaryWriter(ms);
-                bw.Write("RIFF"u8);
-                bw.Write(36 + pcm.Length);
-                bw.Write("WAVEfmt "u8);
-                bw.Write(16);
-                bw.Write((short)1); // PCM
-                bw.Write((short)1); // mono
-                bw.Write(s.Rate);
-                bw.Write(s.Rate);
-                bw.Write((short)1);
-                bw.Write((short)8);
-                bw.Write("data"u8);
-                bw.Write(pcm.Length);
-                for (int i = 0; i < pcm.Length; i++)
-                    bw.Write((byte)((sbyte)pcm[i] + 128));
-                bw.Flush();
-                ms.Position = 0;
-                using var player = new SoundPlayer(ms);
-                player.Play();
+                var ms = new MemoryStream(44 + pcm.Length);
+                using (var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+                {
+                    bw.Write("RIFF"u8);
+                    bw.Write(36 + pcm.Length);
+                    bw.Write("WAVEfmt "u8);
+                    bw.Write(16);
+                    bw.Write((short)1);
+                    bw.Write((short)1);
+                    bw.Write(s.Rate);
+                    bw.Write(s.Rate);
+                    bw.Write((short)1);
+                    bw.Write((short)8);
+                    bw.Write("data"u8);
+                    bw.Write(pcm.Length);
+                    for (int i = 0; i < pcm.Length; i++)
+                        bw.Write((byte)((sbyte)pcm[i] + 128));
+                    bw.Flush();
+                }
+                PlayWavStream(ms);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Could not play SFX #{sfxId}: {ex.Message}", "Play Audio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
+
+        private void PlayMusicTrack(int trackId)
+        {
+            if (_rom == null || !AudioTables.IsSupported(_rom))
+            {
+                MessageBox.Show("Music playback requires a loaded US (ALFE) ROM.", "Play Music", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (trackId < 0 || trackId >= AudioTables.MusicCount)
+            {
+                MessageBox.Show($"Music Track {trackId} is outside the music table (0..{AudioTables.MusicCount - 1}).", "Play Music", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            try
+            {
+                var song = AudioTables.ReadSong(_rom, trackId);
+                var rendered = SongRenderer.Render(_rom, trackId, song, maxSeconds: 30);
+                if (rendered.Pcm.Length == 0)
+                {
+                    MessageBox.Show($"Music Track #{trackId} produced no audio.", "Play Music", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                int dataBytes = rendered.Pcm.Length * 2;
+                var ms = new MemoryStream(44 + dataBytes);
+                using (var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+                {
+                    bw.Write("RIFF"u8);
+                    bw.Write(36 + dataBytes);
+                    bw.Write("WAVEfmt "u8);
+                    bw.Write(16);
+                    bw.Write((short)1);
+                    bw.Write((short)2); // stereo
+                    bw.Write(rendered.Rate);
+                    bw.Write(rendered.Rate * 4);
+                    bw.Write((short)4);
+                    bw.Write((short)16);
+                    bw.Write("data"u8);
+                    bw.Write(dataBytes);
+                    foreach (short sample in rendered.Pcm)
+                        bw.Write(sample);
+                    bw.Flush();
+                }
+                PlayWavStream(ms);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not play Music Track #{trackId}: {ex.Message}", "Play Music", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private static PictureBox MakePreviewBox() => new()
+        {
+            Width = 72, Height = 72, BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.FromArgb(30, 30, 34), SizeMode = PictureBoxSizeMode.Zoom,
+            Margin = new Padding(8, 2, 2, 2),
+        };
 
         private void BuildStepEditor()
         {
@@ -514,16 +954,16 @@ namespace Legacy
                 flow.Controls.Add(r);
             }
 
-            ComboBox CharCombo(int selectedId, Action<int> onChange)
+            ComboBox ListCombo(List<NamedId> items, int selectedId, Action<int> onChange)
             {
                 var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
-                cb.Items.AddRange(_characters.ToArray());
-                cb.SelectedItem = _characters.FirstOrDefault(c => c.Id == selectedId) ?? _characters[0];
+                cb.Items.AddRange(items.ToArray());
+                cb.SelectedItem = items.FirstOrDefault(x => x.Id == selectedId) ?? items.FirstOrDefault();
                 cb.SelectedIndexChanged += (_, _) => { if (cb.SelectedItem is NamedId n) { onChange(n.Id); RefreshList(idx); EmitCode(); } };
                 return cb;
             }
 
-            ComboBox ListCombo(NamedId[] items, int selectedId, Action<int> onChange)
+            ComboBox ArrayCombo(NamedId[] items, int selectedId, Action<int> onChange)
             {
                 var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
                 cb.Items.AddRange(items);
@@ -539,69 +979,236 @@ namespace Legacy
                 return nud;
             }
 
+            void BuildWithPreview(Action<Action<string, Control>> addLeftRows, PictureBox pic1, PictureBox? pic2 = null)
+            {
+                var outer = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                var leftCols = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                addLeftRows((lbl, c) =>
+                {
+                    var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
+                    r.Controls.Add(new Label { Text = lbl, Width = 100, Margin = new Padding(0, 5, 4, 0) });
+                    r.Controls.Add(c);
+                    leftCols.Controls.Add(r);
+                });
+                outer.Controls.Add(leftCols);
+                outer.Controls.Add(pic1);
+                if (pic2 != null) outer.Controls.Add(pic2);
+                flow.Controls.Add(outer);
+            }
+
             switch (s.Kind)
             {
                 case StepKind.PlayAnimation:
-                    var previewPic = new PictureBox
                     {
-                        Width = 72, Height = 72, BorderStyle = BorderStyle.FixedSingle,
-                        BackColor = Color.FromArgb(30, 30, 34), SizeMode = PictureBoxSizeMode.Zoom,
-                        Margin = new Padding(8, 2, 2, 2),
-                    };
-                    var outer = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-                    var leftCols = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-
-                    void AddInnerRow(string lbl, Control c)
-                    {
-                        var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-                        r.Controls.Add(new Label { Text = lbl, Width = 95, Margin = new Padding(0, 5, 4, 0) });
-                        r.Controls.Add(c);
-                        leftCols.Controls.Add(r);
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
+                        {
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            add("Pose:", ArrayCombo(Poses, s.B, v => s.B = v));
+                            var waitChk = new CheckBox { Text = "Wait for animation to finish", Checked = s.Flag, AutoSize = true, Enabled = !_readOnly };
+                            waitChk.CheckedChanged += (_, _) => { s.Flag = waitChk.Checked; RefreshList(idx); EmitCode(); };
+                            add("", waitChk);
+                        }, pic);
+                        StartAnimPreview(s.A, s.B, pic);
+                        break;
                     }
-                    AddInnerRow("Character:", CharCombo(s.A, v => s.A = v));
-                    AddInnerRow("Pose:", ListCombo(Poses, s.B, v => s.B = v));
-                    var waitChk = new CheckBox { Text = "Wait for animation to finish", Checked = s.Flag, AutoSize = true, Enabled = !_readOnly };
-                    waitChk.CheckedChanged += (_, _) => { s.Flag = waitChk.Checked; RefreshList(idx); EmitCode(); };
-                    leftCols.Controls.Add(waitChk);
-
-                    outer.Controls.Add(leftCols);
-                    outer.Controls.Add(previewPic);
-                    flow.Controls.Add(outer);
-                    StartAnimPreview(s.A, s.B, previewPic);
-                    break;
 
                 case StepKind.SetActiveNpc:
                 case StepKind.DespawnNpc:
+                case StepKind.FindCharacter:
+                case StepKind.WaitTouchPlayer:
+                case StepKind.PlayDamageEffect:
                 case StepKind.WalkToPosition:
+                case StepKind.FlyToPosition:
+                case StepKind.SpawnCharacter:
+                case StepKind.SetPositionInstant:
+                case StepKind.SetVelocity:
                 case StepKind.SetFacing:
                     {
-                        var charPic = new PictureBox
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
                         {
-                            Width = 72, Height = 72, BorderStyle = BorderStyle.FixedSingle,
-                            BackColor = Color.FromArgb(30, 30, 34), SizeMode = PictureBoxSizeMode.Zoom,
-                            Margin = new Padding(8, 2, 2, 2),
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            if (s.Kind == StepKind.SetFacing)
+                                add("Direction:", ArrayCombo(Directions, s.B, v => s.B = v));
+                            else if (s.Kind == StepKind.SetVelocity)
+                            {
+                                add("Velocity X:", Num(s.B, -32768, 32767, v => s.B = v));
+                                add("Velocity Y:", Num(s.C, -32768, 32767, v => s.C = v));
+                            }
+                            else if (s.Kind is StepKind.WalkToPosition or StepKind.FlyToPosition or StepKind.SpawnCharacter or StepKind.SetPositionInstant)
+                            {
+                                add("Target X:", Num(s.B, 0, 4096, v => s.B = v));
+                                add("Target Y:", Num(s.C, 0, 4096, v => s.C = v));
+                            }
+                        }, pic);
+                        int pose = s.Kind switch
+                        {
+                            StepKind.WalkToPosition => 1,
+                            StepKind.FlyToPosition => 12,
+                            StepKind.PlayDamageEffect => 2,
+                            _ => 0,
                         };
-                        var outerC = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-                        var leftC = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-                        void AddRowC(string lbl, Control c)
+                        StartAnimPreview(s.A, pose, pic, s.Kind == StepKind.SetFacing ? s.B : null);
+                        break;
+                    }
+
+                case StepKind.SetFollow:
+                case StepKind.FireKiBlast:
+                    {
+                        var pic1 = MakePreviewBox();
+                        var pic2 = MakePreviewBox();
+                        BuildWithPreview(add =>
                         {
-                            var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-                            r.Controls.Add(new Label { Text = lbl, Width = 95, Margin = new Padding(0, 5, 4, 0) });
-                            r.Controls.Add(c);
-                            leftC.Controls.Add(r);
-                        }
-                        AddRowC("Character:", CharCombo(s.A, v => s.A = v));
-                        if (s.Kind == StepKind.SetFacing)
-                            AddRowC("Direction:", ListCombo(Directions, s.B, v => s.B = v));
-                        else if (s.Kind == StepKind.WalkToPosition)
+                            add(s.Kind == StepKind.FireKiBlast ? "Attacker:" : "Follower:", ListCombo(_characters, s.A, v => s.A = v));
+                            add("Target:", ListCombo(_characters, s.B, v => s.B = v));
+                            if (s.Kind == StepKind.FireKiBlast)
+                                add("Speed:", Num(s.C, 1, 1000, v => s.C = v));
+                        }, pic1, pic2);
+                        StartAnimPreview(s.A, s.Kind == StepKind.FireKiBlast ? 5 : 0, pic1, null, s.B, 0, pic2);
+                        break;
+                    }
+
+                case StepKind.FlashScreenColor:
+                    {
+                        var pic = MakePreviewBox();
+                        var swatch = new Panel
                         {
-                            AddRowC("Target X:", Num(s.B, 0, 2048, v => s.B = v));
-                            AddRowC("Target Y:", Num(s.C, 0, 2048, v => s.C = v));
+                            Width = 36, Height = 24, BorderStyle = BorderStyle.FixedSingle,
+                            BackColor = Color.FromArgb(Math.Clamp(s.B, 0, 255), Math.Clamp(s.C, 0, 255), Math.Clamp(s.D, 0, 255)),
+                            Margin = new Padding(4, 2, 4, 2),
+                        };
+                        var pickBtn = new Button { Text = "Pick Color...", AutoSize = true, Enabled = !_readOnly };
+                        pickBtn.Click += (_, _) =>
+                        {
+                            using var dlg = new ColorDialog { Color = swatch.BackColor, FullOpen = true };
+                            if (dlg.ShowDialog() == DialogResult.OK)
+                            {
+                                s.B = dlg.Color.R; s.C = dlg.Color.G; s.D = dlg.Color.B;
+                                RefreshList(idx);
+                                EmitCode();
+                            }
+                        };
+                        BuildWithPreview(add =>
+                        {
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            var rgbRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                            rgbRow.Controls.Add(Num(s.B, 0, 255, v => s.B = v));
+                            rgbRow.Controls.Add(Num(s.C, 0, 255, v => s.C = v));
+                            rgbRow.Controls.Add(Num(s.D, 0, 255, v => s.D = v));
+                            rgbRow.Controls.Add(swatch);
+                            rgbRow.Controls.Add(pickBtn);
+                            add("R / G / B:", rgbRow);
+                            add("Frames:", Num(s.E, 1, 3600, v => s.E = v));
+                        }, pic);
+                        StartAnimPreview(s.A, 0, pic);
+                        break;
+                    }
+
+                case StepKind.DrawBossHealthBar:
+                    {
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
+                        {
+                            add("Enemy:", ListCombo(_enemies, s.A, v => s.A = v));
+                            add("Enemy ID:", Num(s.A, 0, 255, v => s.A = v));
+                        }, pic);
+                        int spr = ResolveEnemySprite(s.A);
+                        if (spr > 0) StartAnimPreview(spr, 0, pic);
+                        break;
+                    }
+
+                case StepKind.RegisterScouter:
+                    {
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
+                        {
+                            add("Scouter Entry:", ListCombo(_scouters, s.A, v => s.A = v));
+                            add("Entry ID:", Num(s.A, 0, 255, v => s.A = v));
+                        }, pic);
+                        int spr = ResolveScouterSprite(s.A);
+                        if (spr > 0) StartAnimPreview(spr, 0, pic);
+                        break;
+                    }
+
+                case StepKind.RemoveDecoration:
+                    {
+                        var pic = MakePreviewBox();
+                        string note = _layoutOffset <= 0 ? "Open from Dragon Radar to preview area decorations." : "";
+                        if (_rom != null && _layoutOffset > 0)
+                        {
+                            try
+                            {
+                                var objs = EntityReader.ReadGraphicObjects(_rom, _layoutOffset);
+                                var sprites = MapRenderer.RenderGraphicObjectSprites(_rom, AlfeGame(), _layoutOffset);
+                                if (s.A >= 0 && s.A < objs.Count && sprites.TryGetValue(objs[s.A].SourceAddress, out var bmp))
+                                    pic.Image = bmp;
+                                else
+                                    note = $"Area has {objs.Count} decoration(s) (0..{Math.Max(0, objs.Count - 1)}).";
+                            }
+                            catch { }
                         }
-                        outerC.Controls.Add(leftC);
-                        outerC.Controls.Add(charPic);
-                        flow.Controls.Add(outerC);
-                        StartAnimPreview(s.A, s.Kind == StepKind.WalkToPosition ? 1 : 0, charPic, s.Kind == StepKind.SetFacing ? s.B : null);
+                        BuildWithPreview(add =>
+                        {
+                            add("Decoration #:", Num(s.A, 0, 63, v => s.A = v));
+                            if (note.Length > 0) add("", new Label { Text = note, AutoSize = true, ForeColor = Color.DimGray });
+                        }, pic);
+                        break;
+                    }
+
+                case StepKind.SpawnItem:
+                case StepKind.RemoveItem:
+                    {
+                        var pic = MakePreviewBox();
+                        if (_rom != null)
+                        {
+                            try { pic.Image = ItemIconReader.GetIcon(_rom, AlfeGame(), s.A); } catch { }
+                        }
+                        BuildWithPreview(add =>
+                        {
+                            add("Item:", ListCombo(_items, s.A, v => s.A = v));
+                            add("Item ID:", Num(s.A, 0, 255, v => s.A = v));
+                        }, pic);
+                        break;
+                    }
+
+                case StepKind.PlayAudio:
+                    {
+                        var playBtn = new Button { Text = "Play SFX", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+                        var stopBtn = new Button { Text = "Stop", AutoSize = true, Margin = new Padding(4, 0, 0, 0) };
+                        playBtn.Click += (_, _) => PlaySfx(s.A);
+                        stopBtn.Click += (_, _) => StopAudio();
+                        AddRow("Audio / SFX ID:", Num(s.A, 0, AudioTables.SfxCount - 1, v => s.A = v), playBtn, stopBtn);
+                        break;
+                    }
+
+                case StepKind.PlaySfxChar:
+                    {
+                        var pic = MakePreviewBox();
+                        var playBtn = new Button { Text = "Play SFX", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+                        var stopBtn = new Button { Text = "Stop", AutoSize = true, Margin = new Padding(4, 0, 0, 0) };
+                        playBtn.Click += (_, _) => PlaySfx(s.B);
+                        stopBtn.Click += (_, _) => StopAudio();
+                        BuildWithPreview(add =>
+                        {
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            var sfxRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                            sfxRow.Controls.Add(Num(s.B, 0, AudioTables.SfxCount - 1, v => s.B = v));
+                            sfxRow.Controls.Add(playBtn);
+                            sfxRow.Controls.Add(stopBtn);
+                            add("SFX ID:", sfxRow);
+                        }, pic);
+                        StartAnimPreview(s.A, 0, pic);
+                        break;
+                    }
+
+                case StepKind.PlayMusic:
+                    {
+                        var playBtn = new Button { Text = "Play Music", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+                        var stopBtn = new Button { Text = "Stop", AutoSize = true, Margin = new Padding(4, 0, 0, 0) };
+                        playBtn.Click += (_, _) => PlayMusicTrack(s.A);
+                        stopBtn.Click += (_, _) => StopAudio();
+                        AddRow("Music Track #:", Num(s.A, 0, AudioTables.MusicCount - 1, v => s.A = v), playBtn, stopBtn);
                         break;
                     }
 
@@ -614,23 +1221,17 @@ namespace Legacy
                     AddRow("Flag #:", Num(s.A, 0, 407, v => s.A = v));
                     break;
 
-                case StepKind.SpawnItem:
-                    AddRow("Item:", ListCombo(CommonItems, s.A, v => s.A = v));
-                    AddRow("Or Item ID:", Num(s.A, 0, 255, v => s.A = v));
-                    break;
-
-                case StepKind.PlayAudio:
-                    var playSfxBtn = new Button { Text = "Play SFX", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
-                    playSfxBtn.Click += (_, _) => PlaySfx(s.A);
-                    AddRow("Audio / SFX ID:", Num(s.A, 0, 255, v => s.A = v), playSfxBtn);
-                    break;
-
                 case StepKind.WarpToMap:
+                    var warpMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, Enabled = !_readOnly };
+                    warpMode.Items.AddRange(new object[] { "WarpToMapWithEntities", "WarpToMapNoEntities" });
+                    warpMode.SelectedIndex = s.Flag ? 0 : 1;
+                    warpMode.SelectedIndexChanged += (_, _) => { s.Flag = warpMode.SelectedIndex == 0; RefreshList(idx); EmitCode(); };
+                    AddRow("Warp Type:", warpMode);
                     AddRow("Zone:", Num(s.A, 0, 254, v => s.A = v));
                     AddRow("Area:", Num(s.B, 0, 255, v => s.B = v));
                     AddRow("Variation:", Num(s.C, 1, 16, v => s.C = v));
-                    AddRow("Spawn X:", Num(s.D, 0, 2048, v => s.D = v));
-                    AddRow("Spawn Y:", Num(s.E, 0, 2048, v => s.E = v));
+                    AddRow("Spawn X:", Num(s.D, 0, 4096, v => s.D = v));
+                    AddRow("Spawn Y:", Num(s.E, 0, 4096, v => s.E = v));
                     break;
 
                 case StepKind.WaitFrames:
@@ -662,18 +1263,42 @@ namespace Legacy
                     AddRow("Camera Mode:", camMode);
                     if (s.Flag)
                     {
-                        AddRow("Target X:", Num(s.A, 0, 2048, v => s.A = v));
-                        AddRow("Target Y:", Num(s.B, 0, 2048, v => s.B = v));
+                        AddRow("Target X:", Num(s.A, 0, 4096, v => s.A = v));
+                        AddRow("Target Y:", Num(s.B, 0, 4096, v => s.B = v));
                         AddRow("Speed:", Num(s.C, 1, 32, v => s.C = v));
                     }
                     else
                     {
-                        AddRow("Character:", CharCombo(s.A, v => s.A = v));
+                        AddRow("Character:", ListCombo(_characters, s.A, v => s.A = v));
                     }
                     break;
 
                 case StepKind.GoToStep:
                     AddRow("Dialogue Step #:", Num(s.A, 0, 255, v => s.A = v));
+                    break;
+
+                case StepKind.IfStart:
+                    var ifType = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
+                    ifType.Items.AddRange(new object[] { "Story Flag is SET", "Story Flag is NOT set", "Custom Condition" });
+                    ifType.SelectedIndex = Math.Clamp(s.B, 0, 2);
+                    ifType.SelectedIndexChanged += (_, _) => { s.B = ifType.SelectedIndex; RefreshList(idx); EmitCode(); };
+                    AddRow("Condition:", ifType);
+                    if (s.B < 2)
+                        AddRow("Flag #:", Num(s.A, 0, 407, v => s.A = v));
+                    else
+                    {
+                        var condBox = new TextBox { Text = s.TextArg, Width = 280, ReadOnly = _readOnly };
+                        condBox.TextChanged += (_, _) => { s.TextArg = condBox.Text; EmitCode(); };
+                        AddRow("Expression:", condBox);
+                    }
+                    break;
+
+                case StepKind.ElseBlock:
+                    AddRow("Else Block:", new Label { Text = "Runs when the matching 'If' condition is false. Place 'End If' after it.", AutoSize = true, ForeColor = Color.DimGray });
+                    break;
+
+                case StepKind.EndIf:
+                    AddRow("End If:", new Label { Text = "Closes the current 'If' or 'Else' block.", AutoSize = true, ForeColor = Color.DimGray });
                     break;
 
                 case StepKind.CustomOpcode:

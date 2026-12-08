@@ -31,6 +31,8 @@ namespace Legacy
 
             string? romPath = Arg("--rom"), kind = Arg("--kind"), fieldText = Arg("--field");
             string title = Arg("--title") ?? "Edit";
+            int layoutOffset = 0;
+            if (Arg("--layout") is { } lay && int.TryParse(lay.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? lay[2..] : lay, System.Globalization.NumberStyles.HexNumber, null, out int lo)) layoutOffset = lo;
 
             static string MakeConditionEditable(string text)
             {
@@ -376,7 +378,7 @@ namespace Legacy
                 }
             }
 
-            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray()));
+            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset));
         }
     }
 }
