@@ -1,3 +1,4 @@
+using System.Drawing;
 using DrGero.IO;
 
 namespace DrGero.Rendering
