@@ -173,7 +173,7 @@ namespace Legacy.Zenkai
             new(124, "DrawSprite", 3, "sub_800AEF0"),
             new(125, "PlayCredits", 0, "sub_800AF44"),
             new(126, "PushActiveCharIsTransformed", 0),
-            new(127, "SpawnMapEntity", 3),
+            new(127, "SpawnMapEntity", 1),
             // RENAMED 2026-09-19 (was SetQuestFlag -- despite the name, does NOT feed the
             // Quest Log; see opcode 19/20/27/28 for that). Same two-part key/storage as
             // opcode 23. ARITY CORRECTED: confirmed via IDA (BytecodeVM_SetPartyMemberFlag,
