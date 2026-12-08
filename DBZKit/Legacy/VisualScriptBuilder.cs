@@ -1,6 +1,5 @@
 using System.Media;
 using System.Text.RegularExpressions;
-using DrGero.Audio;
 using DrGero.Engine;
 using DrGero.IO;
 using Legacy.Zenkai;
@@ -104,7 +103,7 @@ namespace Legacy
             new(21, "Herb"),
         ];
 
-        private static readonly OpcodeInfo[] AllOpcodes = OpcodeTable.ByIndex
+        private static readonly OpcodeTable.OpcodeInfo[] AllOpcodes = OpcodeTable.ByIndex
             .Where(o => !OpcodeTable.UnusedInGame.Contains(o.Index) && !o.Name.StartsWith("op_unk", StringComparison.Ordinal))
             .GroupBy(o => o.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
