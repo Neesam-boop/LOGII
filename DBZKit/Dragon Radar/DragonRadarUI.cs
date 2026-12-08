@@ -580,9 +580,9 @@ namespace Dragon_Radar
             _deleteStampButton.Click += (_, _) => DeleteSelectedSavedStamp();
             _savedStampPreviewBox = new PictureBox
             {
-                Width = 48, Height = 48, BorderStyle = BorderStyle.FixedSingle,
+                Width = 64, Height = 64, BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.FromArgb(36, 36, 40), SizeMode = PictureBoxSizeMode.Zoom,
-                Margin = new Padding(4, 2, 2, 2), Cursor = Cursors.Hand,
+                Margin = new Padding(3, 2, 3, 2), Cursor = Cursors.Hand,
             };
             tips.SetToolTip(_savedStampPreviewBox, "Preview of the selected/copied tile stamp. Click to toggle Paste tiles.");
             _savedStampPreviewBox.Click += (_, _) => { if (_copiedTileStamp != null) _pasteTileStampCheck.Checked = !_pasteTileStampCheck.Checked; };
@@ -703,7 +703,8 @@ namespace Dragon_Radar
                 _filterLayerTilesCheck,
                 Row(_copyTileStampButton, _pasteTileStampCheck, _saveStampButton),
                 Row(Caption("Stamp"), _stampModeCombo),
-                Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton, _savedStampPreviewBox),
+                Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton),
+                Row(Caption("Preview"), _savedStampPreviewBox),
                 Caption("Tiles from map (Zone / Area)"),
                 _tileSourceCombo);
 
