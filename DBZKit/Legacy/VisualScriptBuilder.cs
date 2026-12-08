@@ -545,24 +545,7 @@ namespace Legacy
                     case StepKind.SetFollow:
                         lines.Add($"{pad}SetEntityFollow({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
                         break;
-                    case StepKind.SetCharHp:
-                case StepKind.SetCharEp:
-                case StepKind.SetSpecialAttack:
-                    {
-                        var pic = MakePreviewBox();
-                        BuildWithPreview(add =>
-                        {
-                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
-                            if (s.Kind == StepKind.SetSpecialAttack)
-                                add("Special Attack:", ArrayCombo(SpecialAttackTypes, s.B, v => s.B = v));
-                            else
-                                add(s.Kind == StepKind.SetCharHp ? "HP:" : "EP:", Num(s.B, 0, 65535, v => s.B = v));
-                        }, pic);
-                        StartAnimPreview(s.A, 0, pic);
-                        break;
-                    }
-
-                case StepKind.TransformCharacter:
+                    case StepKind.TransformCharacter:
                         lines.Add($"{pad}SetCharacterTransformation({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
                         break;
                     case StepKind.SetCharHp:
@@ -1201,6 +1184,23 @@ namespace Legacy
                             _ => 0,
                         };
                         StartAnimPreview(s.A, pose, pic, s.Kind == StepKind.SetFacing ? s.B : null);
+                        break;
+                    }
+
+                case StepKind.SetCharHp:
+                case StepKind.SetCharEp:
+                case StepKind.SetSpecialAttack:
+                    {
+                        var pic = MakePreviewBox();
+                        BuildWithPreview(add =>
+                        {
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            if (s.Kind == StepKind.SetSpecialAttack)
+                                add("Special Attack:", ArrayCombo(SpecialAttackTypes, s.B, v => s.B = v));
+                            else
+                                add(s.Kind == StepKind.SetCharHp ? "HP:" : "EP:", Num(s.B, 0, 65535, v => s.B = v));
+                        }, pic);
+                        StartAnimPreview(s.A, 0, pic);
                         break;
                     }
 
