@@ -86,6 +86,8 @@ namespace Dragon_Radar
         private CheckBox _showGridCheck = null!;
         private CheckBox _showBgTagsCheck = null!;
         private CheckBox _moveBgBrushCheck = null!;
+        private readonly CheckBox[] _bgNumButtons = new CheckBox[4];
+        private bool _syncingBgNumButtons;
         private readonly Dictionary<int, int> _tileLayerMasks = new();
         private CheckBox _snapGridCheck = null!;
         private CheckBox _filterLayerTilesCheck = null!;
@@ -563,6 +565,41 @@ namespace Dragon_Radar
                 Margin = new Padding(4, 2, 2, 2),
             };
             tips.SetToolTip(_moveBgBrushCheck, "Click/drag on the map to move existing tiles from their current BG layer into the selected Layer (BG0–BG3).");
+            Color[] bgBtnColors = [Color.Cyan, Color.Orange, Color.LimeGreen, Color.DodgerBlue];
+            for (int b = 0; b < 4; b++)
+            {
+                int idx = b;
+                var numBtn = new CheckBox
+                {
+                    Text = b.ToString(), Appearance = Appearance.Button, AutoSize = false,
+                    Width = 28, Height = 24, TextAlign = ContentAlignment.MiddleCenter,
+                    Font = new Font(FontFamily.GenericSansSerif, 8.5f, FontStyle.Bold),
+                    ForeColor = bgBtnColors[b], BackColor = Color.FromArgb(40, 40, 46),
+                    Margin = new Padding(2, 2, 2, 2),
+                };
+                tips.SetToolTip(numBtn, $"Select {b} to paint tiles onto BG{b} on the map");
+                numBtn.CheckedChanged += (_, _) =>
+                {
+                    if (_syncingBgNumButtons) return;
+                    _syncingBgNumButtons = true;
+                    try
+                    {
+                        if (numBtn.Checked)
+                        {
+                            for (int k = 0; k < 4; k++)
+                                if (k != idx) _bgNumButtons[k].Checked = false;
+                            _paintLayerCombo.SelectedIndex = idx;
+                            _moveBgBrushCheck.Checked = true;
+                        }
+                        else if (!_bgNumButtons.Any(x => x.Checked))
+                        {
+                            _moveBgBrushCheck.Checked = false;
+                        }
+                    }
+                    finally { _syncingBgNumButtons = false; }
+                };
+                _bgNumButtons[b] = numBtn;
+            }
             _moveBgBrushCheck.CheckedChanged += (_, _) =>
             {
                 if (_moveBgBrushCheck.Checked)
@@ -573,6 +610,17 @@ namespace Dragon_Radar
                     _pasteTileStampCheck.Checked = false;
                     _copyingTileStamp = false;
                     if (_showBgTagsCheck != null) _showBgTagsCheck.Checked = true;
+                }
+                if (!_syncingBgNumButtons)
+                {
+                    _syncingBgNumButtons = true;
+                    try
+                    {
+                        int sel = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
+                        for (int k = 0; k < 4; k++)
+                            _bgNumButtons[k].Checked = _moveBgBrushCheck.Checked && k == sel;
+                    }
+                    finally { _syncingBgNumButtons = false; }
                 }
                 UpdateStatusLabel();
                 mapPictureBox.Invalidate();
@@ -706,6 +754,16 @@ namespace Dragon_Radar
             {
                 if (!_suppressLayerEvents && _isolateLayerButton.Checked && _paintTilesButton.Checked) RerenderMapView();
                 if (!_suppressLayerEvents && _filterLayerTilesCheck.Checked) RefreshTilePaletteForLayer();
+                if (!_suppressLayerEvents && !_syncingBgNumButtons && _moveBgBrushCheck != null && _moveBgBrushCheck.Checked)
+                {
+                    _syncingBgNumButtons = true;
+                    try
+                    {
+                        int sel = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
+                        for (int k = 0; k < 4; k++) _bgNumButtons[k].Checked = (k == sel);
+                    }
+                    finally { _syncingBgNumButtons = false; }
+                }
             };
             _filterLayerTilesCheck.CheckedChanged += (_, _) => RefreshTilePaletteForLayer();
             _isolateLayerButton.CheckedChanged += (_, _) => { if (_paintTilesButton.Checked) RerenderMapView(); };
@@ -720,6 +778,7 @@ namespace Dragon_Radar
             // The palette is the old Tiles tab's list, moved here.
             var tilesGroup = Group("Tiles",
                 Row(_paintTilesButton, _moveBgBrushCheck),
+                Row(Caption("Set BG"), _bgNumButtons[0], _bgNumButtons[1], _bgNumButtons[2], _bgNumButtons[3]),
                 Row(Caption("Layer"), _paintLayerCombo, Caption("Brush"), _brushSizeCombo),
                 Row(_flipXButton, _flipYButton, _eraseButton),
                 _filterLayerTilesCheck,
@@ -1009,6 +1068,19 @@ namespace Dragon_Radar
         // Paints the brush around a map point: N x N cells centred on it, into the chosen layer,
         // and draws them straight onto the displayed bitmap so the stroke shows up live (the full
         // layered/blended re-render happens once when the mouse is released).
+
+
+        private void MoveSingleCellToLayer(Point p, int targetLayer)
+        {
+            if (_paintLayerCombo != null) _paintLayerCombo.SelectedIndex = targetLayer;
+            _currentStroke = new();
+            MoveTilesToLayerAt(p);
+            PushCurrentStroke();
+            RerenderMapView();
+            if (_tileSourceMap < 0 && _showBgTagsCheck != null && _showBgTagsCheck.Checked) RefreshTileLayerMasks();
+            UpdateStatusLabel();
+            mapPictureBox.Invalidate();
+        }
 
         private void MoveTilesToLayerAt(Point p)
         {
@@ -2104,6 +2176,26 @@ namespace Dragon_Radar
             // Delete removes the selected trigger/object/NPC/level gate -- but never while you're
             // typing somewhere (a text box, the level-gate box, the map tree, a list), where Delete
             // means "delete a character/row" and must be left alone.
+            if (!e.Control && ActiveControl is not (TextBoxBase or NumericUpDown or ComboBox)
+                && mainViewTabControl.SelectedTab == mapViewerTabPage)
+            {
+                int? bgKey = e.KeyCode switch
+                {
+                    Keys.D0 or Keys.NumPad0 => 0,
+                    Keys.D1 or Keys.NumPad1 => 1,
+                    Keys.D2 or Keys.NumPad2 => 2,
+                    Keys.D3 or Keys.NumPad3 => 3,
+                    _ => null
+                };
+                if (bgKey is int bg && _paintLayerCombo != null)
+                {
+                    _paintLayerCombo.SelectedIndex = bg;
+                    statusLabel.Text = $"Target layer set to BG{bg}.";
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+            }
+
             if (e.KeyCode == Keys.Delete)
             {
                 // (TreeView/ListView deliberately aren't here: they don't use Delete, and clicking
@@ -3455,14 +3547,27 @@ namespace Dragon_Radar
             var hits = HitTestAll(location);
             if (hits.Count == 0)
             {
-                if (_copiedEntity == null) return;
+                bool showBgMove = _showBgTagsCheck != null && _showBgTagsCheck.Checked;
+                if (_copiedEntity == null && !showBgMove) return;
                 var emptyMenu = new ContextMenuStrip();
-                emptyMenu.Items.Add($"Paste {_copiedEntity.Label} here", null, (_, _) =>
+                if (_copiedEntity != null)
                 {
-                    int px = location.X, py = location.Y;
-                    if (_snapGridCheck.Checked) { px = (int)Math.Round(px / (double)TileSize) * TileSize; py = (int)Math.Round(py / (double)TileSize) * TileSize; }
-                    PasteCopiedEntityAt(px, py);
-                });
+                    emptyMenu.Items.Add($"Paste {_copiedEntity.Label} here", null, (_, _) =>
+                    {
+                        int px = location.X, py = location.Y;
+                        if (_snapGridCheck.Checked) { px = (int)Math.Round(px / (double)TileSize) * TileSize; py = (int)Math.Round(py / (double)TileSize) * TileSize; }
+                        PasteCopiedEntityAt(px, py);
+                    });
+                }
+                if (showBgMove)
+                {
+                    if (emptyMenu.Items.Count > 0) emptyMenu.Items.Add(new ToolStripSeparator());
+                    for (int bg = 0; bg < 4; bg++)
+                    {
+                        int targetBg = bg;
+                        emptyMenu.Items.Add($"Move tile here to BG{bg}", null, (_, _) => MoveSingleCellToLayer(location, targetBg));
+                    }
+                }
                 emptyMenu.Show(mapPictureBox, ToScreen(location));
                 return;
             }
@@ -3553,6 +3658,16 @@ namespace Dragon_Radar
                 int captured = idx;
                 if (CanCopyEntity(_currentEntities[captured]))
                     menu.Items.Add(multi ? $"Copy {Name(captured)}" : "Copy", null, (_, _) => CopyEntityAt(captured));
+            }
+            if (_showBgTagsCheck != null && _showBgTagsCheck.Checked)
+            {
+                var bgSub = new ToolStripMenuItem("Move tile here to...");
+                for (int bg = 0; bg < 4; bg++)
+                {
+                    int targetBg = bg;
+                    bgSub.DropDownItems.Add($"BG{bg}", null, (_, _) => MoveSingleCellToLayer(location, targetBg));
+                }
+                menu.Items.Add(bgSub);
             }
             if (_copiedEntity != null)
             {
