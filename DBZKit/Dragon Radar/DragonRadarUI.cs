@@ -4795,6 +4795,12 @@ namespace Dragon_Radar
                     break;
                 case EntityKind.Enemy:
                     lines.Add($"Sprite ID: {entity.TypeId}");
+                    if (_rom != null && entity.SourceAddress > 0 && entity.SourceAddress + 8 <= _rom.Length)
+                    {
+                        int rawCond = BitConverter.ToInt32(_rom.ReadBytesAt(entity.SourceAddress + 4, 4));
+                        lines.Add($"Spawn condition: {(rawCond == 0 ? "None (always spawns)" : DescribeTriggerCondition(rawCond))}");
+                        if (_setCheckFlagButton != null) { _setCheckFlagButton.Visible = true; _setCheckFlagButton.Enabled = true; }
+                    }
                     lines.Add($"Enemy stat entry: {entity.StatIndex} (g_ScouterStatDatabase)");
                     if (_rom != null && _game != null)
                     {
@@ -5700,6 +5706,14 @@ namespace Dragon_Radar
 
                 case EntityKind.Enemy:
                     {
+                        if (condition)
+                        {
+                            if (entity.SourceAddress <= 0) return;
+                            kind = "npc";
+                            field = entity.SourceAddress + 4;
+                            title += " spawn condition";
+                            break;
+                        }
                         int actionObj = entity.SourceAddress == 0 ? 0 : EnemyRecords.ActionObject(_rom, entity.SourceAddress);
                         if (actionObj <= 0 || actionObj + 8 > _rom.Length)
                         {
