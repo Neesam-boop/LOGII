@@ -2196,13 +2196,13 @@ namespace Dragon_Radar
         private readonly ToolStripButton _addSavePointButton = new("Add Save Point") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new save point trigger (0x08010AC7)" };
         private readonly ToolStripButton _addScouterLogButton = new("Add Scouter Log") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new Scouter log screen trigger (0x080191CB)" };
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
-        private readonly ToolStripMenuItem _enterScriptItem = new(), _leaveScriptItem = new();
+        private readonly ToolStripMenuItem _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
 
         private void BuildMapScriptsMenu()
         {
             _enterScriptItem.Click += (_, _) => EditMapScript(EnterScriptOffset);
             _leaveScriptItem.Click += (_, _) => EditMapScript(LeaveScriptOffset);
-            _mapScriptsButton.DropDownItems.AddRange([_enterScriptItem, _leaveScriptItem]);
+            _mapScriptsButton.DropDownItems.AddRange([_enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
             _mapScriptsButton.ToolTipText = "The scripts this map runs when you enter and leave it";
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
@@ -2290,7 +2290,9 @@ namespace Dragon_Radar
             string ScriptTitle = "");
 
         private Dictionary<(int Zone, int Area), List<IncomingWarpSource>> _incomingCache = new();
+        private sealed record Mode5JumpEntry(MapEntry SourceMap, int TargetAddress, int PointerFieldOffset, string Label);
         private Dictionary<(int Zone, int Area), List<OutgoingWarpTarget>> _outgoingCache = new();
+        private List<Mode5JumpEntry> _mode5JumpsCache = [];
 
         private static string MapWarpOpcodeName(int stepIndex) => stepIndex switch
         {
@@ -2376,6 +2378,30 @@ namespace Dragon_Radar
         {
             _incomingCache = new();
             _outgoingCache = new();
+            _mode5JumpsCache = [];
+            var seenMode5Tables = new HashSet<int>();
+            void ScanMode5(MapEntry srcMap, int tblAddr, string prefix)
+            {
+                if (_rom == null || tblAddr <= 0 || tblAddr >= _rom.Length || !seenMode5Tables.Add(tblAddr)) return;
+                try
+                {
+                    if (DrGero.Quests.DialogTableReader.Read(_rom, tblAddr, out _) is not { } tbl) return;
+                    for (int si = 0; si < tbl.Count; si++)
+                    {
+                        var slot = tbl[si];
+                        if (slot.RawEntry != null && slot.JumpTarget > 0 && slot.EntryOffset > 0)
+                        {
+                            _mode5JumpsCache.Add(new Mode5JumpEntry(
+                                srcMap,
+                                slot.JumpTarget,
+                                slot.EntryOffset + 4,
+                                $"{prefix} (step {si}) -> 0x{0x08000000 | slot.JumpTarget:X8}"));
+                            ScanMode5(srcMap, slot.JumpTarget, $"{prefix} -> 0x{0x08000000 | slot.JumpTarget:X8}");
+                        }
+                    }
+                }
+                catch { }
+            }
             _incomingCacheRom = _rom;
             _incomingCacheDirty = _dirty;
             if (_rom == null || _game == null) return;
@@ -2420,6 +2446,7 @@ namespace Dragon_Radar
                     uint handler = (uint)_rom.ReadInt();
                     _rom.PopPosition();
                     bool isDialog = handler != TriggerScriptHandler;
+                    if (isDialog) ScanMode5(m, payload.ScriptAddress, $"{mapTag} Trigger");
                     foreach (var w in ExtractScriptMapWarps(payload.ScriptAddress, isDialog))
                     {
                         string op = MapWarpOpcodeName(w.StepIndex);
@@ -2466,6 +2493,7 @@ namespace Dragon_Radar
                     if (ptr is < 0x08000000 or >= 0x0A000000) continue;
                     int addr = (int)(ptr & 0x01FFFFFF);
                     bool isDialog = func == EnemyRecords.RunDialogFunc;
+                    if (isDialog) ScanMode5(m, addr, $"{mapTag} {ent.Kind}");
                     foreach (var w in ExtractScriptMapWarps(addr, isDialog))
                     {
                         string op = MapWarpOpcodeName(w.StepIndex);
@@ -2575,6 +2603,23 @@ namespace Dragon_Radar
                     }
 
                     _outgoingWarpsButton.DropDownItems.Add(item);
+                }
+            }
+
+            _mode5JumpsMenu.DropDownItems.Clear();
+            _mode5JumpsMenu.Text = $"Mode 5 Jumps ({_mode5JumpsCache.Count})";
+            if (_mode5JumpsCache.Count == 0)
+            {
+                _mode5JumpsMenu.DropDownItems.Add(new ToolStripMenuItem("No Mode 5 jumps found.") { Enabled = false });
+            }
+            else
+            {
+                foreach (var jmp in _mode5JumpsCache)
+                {
+                    var jItem = new ToolStripMenuItem(jmp.Label);
+                    jItem.Click += async (_, _) =>
+                        await LaunchLegacyForSelectedEntity($"--kind=dialog --field=0x{jmp.PointerFieldOffset:X} --title=\"Mode 5 Jump 0x{0x08000000 | jmp.TargetAddress:X8}\"");
+                    _mode5JumpsMenu.DropDownItems.Add(jItem);
                 }
             }
         }
