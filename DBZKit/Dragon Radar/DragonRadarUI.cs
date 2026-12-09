@@ -28,13 +28,49 @@ namespace Dragon_Radar
         public DragonRadarUI()
         {
             InitializeComponent();
-            _setCheckFlagButton = new Button { Text = "Edit Check Flag (Script)...", Dock = DockStyle.Top, Height = 28, Enabled = false, Visible = false };
+            _setCheckFlagButton = new Button { Text = "Edit Check Flag...", Height = 28, Enabled = false, Visible = false };
             _setCheckFlagButton.Click += (_, _) => EditSelectedPayload(condition: true);
             if (editDialogueButton.Parent is Control propHost)
             {
-                propHost.Controls.Add(_setCheckFlagButton);
-                int idx = propHost.Controls.GetChildIndex(editDialogueButton);
-                propHost.Controls.SetChildIndex(_setCheckFlagButton, idx + 1);
+                int insertIdx = propHost.Controls.GetChildIndex(editScriptButton);
+                foreach (var b in new[] { editScriptButton, editDialogueButton, duplicateTriggerButton, deleteTriggerButton })
+                    propHost.Controls.Remove(b);
+
+                var actionsBox = new GroupBox
+                {
+                    Text = "Actions",
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    Padding = new Padding(6, 4, 6, 6),
+                };
+                var actionsGrid = new TableLayoutPanel
+                {
+                    ColumnCount = 2,
+                    RowCount = 3,
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                };
+                actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+                actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+                foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, duplicateTriggerButton, deleteTriggerButton })
+                {
+                    b.Dock = DockStyle.Fill;
+                    b.Height = 28;
+                    b.Margin = new Padding(3);
+                }
+                deleteTriggerButton.ForeColor = Color.DarkRed;
+
+                actionsGrid.Controls.Add(editScriptButton, 0, 0);
+                actionsGrid.Controls.Add(editDialogueButton, 1, 0);
+                actionsGrid.Controls.Add(_setCheckFlagButton, 0, 1);
+                actionsGrid.Controls.Add(duplicateTriggerButton, 1, 1);
+                actionsGrid.Controls.Add(deleteTriggerButton, 0, 2);
+                actionsGrid.SetColumnSpan(deleteTriggerButton, 2);
+
+                actionsBox.Controls.Add(actionsGrid);
+                propHost.Controls.Add(actionsBox);
+                propHost.Controls.SetChildIndex(actionsBox, Math.Min(insertIdx, propHost.Controls.Count - 1));
             }
 
             // Fixed-size window: a bit bigger than the designer default, no maximize/resize -- and the
@@ -2139,6 +2175,14 @@ namespace Dragon_Radar
         private const int EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
+        private readonly ToolStripButton _pickCoordsButton = new("Pick X/Y") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click anywhere on the map to mark an X, Y location and copy it for scripts" };
+        private readonly ToolStripDropDownButton _pickedCoordsMenu = new("Point: (none)") { DisplayStyle = ToolStripItemDisplayStyle.Text, Enabled = false, ToolTipText = "Copy the picked X, Y or a WarpToMap / WalkToPosition script line" };
+        private readonly ToolStripLabel _cursorCoordsLabel = new("X: -, Y: -") { Margin = new Padding(6, 0, 4, 0) };
+        private readonly ToolStripButton _inGameViewButton = new("In-Game View") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Hide editor overlays (triggers, grid, collision, dots) so the map looks like in-game" };
+        private readonly ToolStripButton _zoomOutButton = new("-") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Zoom out" };
+        private readonly ToolStripButton _zoomResetButton = new("100%") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Reset zoom to 100%" };
+        private readonly ToolStripButton _zoomInButton = new("+") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Zoom in" };
+        private Point? _pickedMapPoint;
         private readonly ToolStripButton _addSavePointButton = new("Add Save Point") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new save point trigger (0x08010AC7)" };
         private readonly ToolStripButton _addScouterLogButton = new("Add Scouter Log") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new Scouter log screen trigger (0x080191CB)" };
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
@@ -2159,6 +2203,29 @@ namespace Dragon_Radar
             viewportToolStrip.Items.Insert(addTrigIdx + 3, _addScouterLogButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 4, _mapScriptsButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 5, _incomingWarpsButton);
+            _pickCoordsButton.CheckedChanged += (_, _) =>
+            {
+                if (_pickCoordsButton.Checked)
+                    statusLabel.Text = "Pick X/Y active: click anywhere on the map to mark X, Y.";
+                UpdateResizeCursor(Point.Empty);
+            };
+            viewportToolStrip.Items.Insert(addTrigIdx + 6, _pickCoordsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 7, _pickedCoordsMenu);
+            viewportToolStrip.Items.Insert(addTrigIdx + 8, _cursorCoordsLabel);
+            _inGameViewButton.CheckedChanged += (_, _) =>
+            {
+                mapPictureBox.Invalidate();
+                statusLabel.Text = _inGameViewButton.Checked ? "In-Game View: editor overlays hidden." : "Editor View: overlays shown.";
+            };
+            _zoomOutButton.Click += (_, _) => StepZoom(-1);
+            _zoomResetButton.Click += (_, _) => SetZoom(1f);
+            _zoomInButton.Click += (_, _) => StepZoom(1);
+            viewportToolStrip.Items.Insert(addTrigIdx + 9, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 10, _inGameViewButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 11, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 12, _zoomOutButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomResetButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomInButton);
             UpdateMapScriptsMenu();
         }
 
@@ -2179,6 +2246,8 @@ namespace Dragon_Radar
             _enterScriptItem.Text = "When entering this map..." + State(EnterScriptOffset);
             _leaveScriptItem.Text = "When leaving this map..." + State(LeaveScriptOffset);
             UpdateIncomingWarpsMenu();
+            _pickedMapPoint = null;
+            UpdatePickedCoordsMenu();
         }
 
         private async void EditMapScript(int offset)
@@ -2417,6 +2486,53 @@ namespace Dragon_Radar
             statusLabel.Text = $"Jumped to incoming source: {src.Label}";
         }
 
+        private void UpdatePickedCoordsMenu()
+        {
+            _pickedCoordsMenu.DropDownItems.Clear();
+            if (_pickedMapPoint is not Point pt || _currentEntry == null)
+            {
+                _pickedCoordsMenu.Text = "Point: (none)";
+                _pickedCoordsMenu.Enabled = false;
+                return;
+            }
+
+            int x = pt.X, y = pt.Y;
+            int z = _currentEntry.Zone, a = _currentEntry.Area, v = Math.Max(1, (int)_currentEntry.Variation);
+            _pickedCoordsMenu.Text = $"Point: ({x}, {y})";
+            _pickedCoordsMenu.Enabled = true;
+
+            void AddCopy(string label, string text)
+            {
+                var item = new ToolStripMenuItem(label);
+                item.Click += (_, _) =>
+                {
+                    Clipboard.SetText(text);
+                    statusLabel.Text = $"Copied to clipboard: {text}";
+                };
+                _pickedCoordsMenu.DropDownItems.Add(item);
+            }
+
+            AddCopy($"Copy {x}, {y}", $"{x}, {y}");
+            _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddCopy($"WarpToMapWithEntities({z}, {a}, {v}, {x}, {y});", $"WarpToMapWithEntities({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"WarpToMapNoEntities({z}, {a}, {v}, {x}, {y});", $"WarpToMapNoEntities({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"LoadMapWithEntities({z}, {a}, {v}, {x}, {y});", $"LoadMapWithEntities({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"LoadMapNoEntities({z}, {a}, {v}, {x}, {y});", $"LoadMapNoEntities({z}, {a}, {v}, {x}, {y});");
+            _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
+            AddCopy($"WalkToPosition(0, {x}, {y});", $"WalkToPosition(0, {x}, {y});");
+            AddCopy($"FlyToPosition(0, {x}, {y});", $"FlyToPosition(0, {x}, {y});");
+            AddCopy($"SetEntityPositionInstant(0, {x}, {y});", $"SetEntityPositionInstant(0, {x}, {y});");
+            _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
+            var clear = new ToolStripMenuItem("Clear point marker");
+            clear.Click += (_, _) =>
+            {
+                _pickedMapPoint = null;
+                UpdatePickedCoordsMenu();
+                mapPictureBox.Invalidate();
+            };
+            _pickedCoordsMenu.DropDownItems.Add(clear);
+        }
+
         // ---- zoom: mouse wheel over the map. Everything else stays in map pixels; only drawing,
         // the picture's size and incoming mouse positions are scaled. ----
         private static readonly float[] ZoomLevels = [0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f];
@@ -2458,6 +2574,7 @@ namespace Dragon_Radar
             float mapX = e.X / _zoom, mapY = e.Y / _zoom;
             var inPanel = mapScrollPanel.PointToClient(mapPictureBox.PointToScreen(e.Location));
             _zoom = zoom;
+            _zoomResetButton.Text = $"{_zoom * 100:0}%";
             SizeMapPicture();
             mapScrollPanel.AutoScrollPosition = new Point(
                 Math.Max(0, (int)(mapX * _zoom) - inPanel.X),
@@ -2466,9 +2583,33 @@ namespace Dragon_Radar
             statusLabel.Text = $"Zoom {_zoom * 100:0}%  (mouse wheel over the map to zoom)";
         }
 
+        private void StepZoom(int delta)
+        {
+            int level = Array.FindIndex(ZoomLevels, z => z >= _zoom - 0.001f);
+            if (level < 0) level = ZoomLevels.Length - 1;
+            level = Math.Clamp(level + delta, 0, ZoomLevels.Length - 1);
+            SetZoom(ZoomLevels[level]);
+        }
+
+        private void SetZoom(float zoom)
+        {
+            if (_currentMapBitmap == null || Math.Abs(zoom - _zoom) < 0.001f) return;
+            var scroll = mapScrollPanel.AutoScrollPosition;
+            float cx = (-scroll.X + mapScrollPanel.ClientSize.Width / 2f) / _zoom;
+            float cy = (-scroll.Y + mapScrollPanel.ClientSize.Height / 2f) / _zoom;
+            _zoom = zoom;
+            _zoomResetButton.Text = $"{_zoom * 100:0}%";
+            SizeMapPicture();
+            mapScrollPanel.AutoScrollPosition = new Point(
+                Math.Max(0, (int)(cx * _zoom - mapScrollPanel.ClientSize.Width / 2f)),
+                Math.Max(0, (int)(cy * _zoom - mapScrollPanel.ClientSize.Height / 2f)));
+            mapPictureBox.Invalidate();
+            statusLabel.Text = $"Zoom {_zoom * 100:0}%";
+        }
+
         private void DrawViewportOverlay(object? sender, PaintEventArgs e)
         {
-            if (!_showViewportCheck.Checked || _currentMapBitmap == null) return;
+            if (_inGameViewButton.Checked || !_showViewportCheck.Checked || _currentMapBitmap == null) return;
             e.Graphics.ResetTransform();
             e.Graphics.ScaleTransform(_zoom, _zoom);
             var rect = ViewportRect;
@@ -2896,13 +3037,39 @@ namespace Dragon_Radar
 
         private void RefreshMapKeepingPending()
         {
+            Entity? prevSelected = (_selectedIndex >= 0 && _selectedIndex < _currentEntities.Count)
+                ? _currentEntities[_selectedIndex]
+                : null;
+            Point prevScroll = mapScrollPanel.AutoScrollPosition;
+            bool wasDirty = _dirty;
             var pending = _currentEntities.Where(e => e.SourceAddress == 0).ToList();
             toolStrip_RefreshMap_Click(this, EventArgs.Empty);
+            if (wasDirty) _dirty = true;
             if (pending.Count > 0)
-            {
                 _currentEntities.AddRange(pending);
-                mapPictureBox.Invalidate();
+
+            if (prevSelected is { } sel)
+            {
+                int match = -1;
+                if (sel.SourceAddress != 0)
+                {
+                    match = _currentEntities.FindIndex(e => e.Kind == sel.Kind && e.SourceAddress == sel.SourceAddress);
+                    if (match < 0 && sel.PositionAddress != 0)
+                        match = _currentEntities.FindIndex(e => e.Kind == sel.Kind && e.PositionAddress == sel.PositionAddress);
+                }
+                else
+                {
+                    match = _currentEntities.FindIndex(e => e.Kind == sel.Kind && e.SourceAddress == 0 && e.X == sel.X && e.Y == sel.Y && e.TypeId == sel.TypeId);
+                }
+                if (match >= 0)
+                {
+                    _selectedIndex = match;
+                    UpdateStatusLabel();
+                    UpdatePropertiesPanel();
+                }
             }
+            mapScrollPanel.AutoScrollPosition = new Point(-prevScroll.X, -prevScroll.Y);
+            mapPictureBox.Invalidate();
         }
 
         private void toolStrip_RefreshMap_Click(object? sender, EventArgs e)
@@ -3560,7 +3727,8 @@ namespace Dragon_Radar
 
             g.DrawImage(_currentMapBitmap, 0, 0, _currentMapBitmap.Width, _currentMapBitmap.Height);
 
-            if (toolStrip_ShowCollision.Checked && _collisionGrid != null)
+            bool inGame = _inGameViewButton.Checked;
+            if (!inGame && toolStrip_ShowCollision.Checked && _collisionGrid != null)
             {
                 // Draw straight onto the screen via a throwaway same-size overlay bitmap rather
                 // than mutating _currentMapBitmap -- the cached map bitmap must stay pristine
@@ -3581,10 +3749,10 @@ namespace Dragon_Radar
                 }
             }
 
-            if (_showBgTagsCheck != null && _showBgTagsCheck.Checked && _rom != null && _currentMapOffset > 0)
+            if (!inGame && _showBgTagsCheck != null && _showBgTagsCheck.Checked && _rom != null && _currentMapOffset > 0)
                 DrawBgTagsOverlay(g, e.ClipRectangle);
 
-            if (_showGridCheck.Checked) DrawGrid(g, e.ClipRectangle);
+            if (!inGame && _showGridCheck.Checked) DrawGrid(g, e.ClipRectangle);
 
             // Decorations are drawn as a background pass first: they're real, often-opaque
             // sprite art (rocks, save point consoles, etc) and previously rendered blank, so
@@ -3606,18 +3774,21 @@ namespace Dragon_Radar
                 {
                     if (entity.SourceAddress != 0 && _rom != null && !Decorations.IsVisible(_rom, entity.SourceAddress))
                     {
-                        // Starts hidden in the game (record +0x17 = 0): faded so it doesn't look like it's there.
-                        using var faded = new System.Drawing.Imaging.ImageAttributes();
-                        faded.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.35f });
-                        g.DrawImage(sprite, new Rectangle(entity.X, entity.Y, sprite.Width, sprite.Height), 0, 0, sprite.Width, sprite.Height, GraphicsUnit.Pixel, faded);
+                        if (!inGame)
+                        {
+                            // Starts hidden in the game (record +0x17 = 0): faded so it doesn't look like it's there.
+                            using var faded = new System.Drawing.Imaging.ImageAttributes();
+                            faded.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.35f });
+                            g.DrawImage(sprite, new Rectangle(entity.X, entity.Y, sprite.Width, sprite.Height), 0, 0, sprite.Width, sprite.Height, GraphicsUnit.Pixel, faded);
+                        }
                     }
                     else g.DrawImage(sprite, entity.X, entity.Y);
                 }
-                else
+                else if (!inGame)
                     using (var pen = new Pen(ColorFor(entity.Kind), 1))
                         g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
 
-                if (i == _selectedIndex)
+                if (!inGame && i == _selectedIndex)
                 {
                     using var selectPen = new Pen(Color.White, 1) { DashStyle = DashStyle.Dash };
                     int w = entity.Width + 4;
@@ -3638,7 +3809,8 @@ namespace Dragon_Radar
                 if (entity.Width > 0 || entity.Height > 0)
                 {
                     // Trigger zone — draw the actual rect so misalignment is obvious at a glance.
-                    g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
+                    if (!inGame)
+                        g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
                 }
                 else if (entity.Kind == EntityKind.LevelGate)
                 {
@@ -3679,14 +3851,14 @@ namespace Dragon_Radar
                     {
                         g.DrawImage(icon, entity.X - icon.Width / 2, entity.Y - icon.Height / 2, icon.Width, icon.Height);
                     }
-                    else
+                    else if (!inGame)
                     {
                         using var brush = new SolidBrush(color);
                         g.FillEllipse(brush, entity.X - DotRadius, entity.Y - DotRadius, DotRadius * 2, DotRadius * 2);
                     }
                 }
 
-                if (i == _selectedIndex)
+                if (!inGame && i == _selectedIndex)
                 {
                     // Triggers resize from anywhere on their border (see GetResizeHandleAt),
                     // not a discrete handle, so the dashed outline itself IS the grab target --
@@ -3710,8 +3882,27 @@ namespace Dragon_Radar
                 }
             }
 
+            if (!inGame && _pickedMapPoint is Point picked)
+            {
+                using var outerPen = new Pen(Color.Black, 3);
+                using var innerPen = new Pen(Color.Yellow, 1);
+                g.DrawLine(outerPen, picked.X - 8, picked.Y, picked.X + 8, picked.Y);
+                g.DrawLine(outerPen, picked.X, picked.Y - 8, picked.X, picked.Y + 8);
+                g.DrawLine(innerPen, picked.X - 8, picked.Y, picked.X + 8, picked.Y);
+                g.DrawLine(innerPen, picked.X, picked.Y - 8, picked.X, picked.Y + 8);
+                g.DrawEllipse(innerPen, picked.X - 4, picked.Y - 4, 8, 8);
+                string tag = $"({picked.X}, {picked.Y})";
+                using var font = new Font("Consolas", 7f, FontStyle.Bold);
+                var sz = g.MeasureString(tag, font);
+                float bx = Math.Min(picked.X + 6, Math.Max(0, _currentMapBitmap.Width - sz.Width - 2));
+                float by = Math.Max(0, picked.Y - sz.Height - 4);
+                using var bg = new SolidBrush(Color.FromArgb(200, 0, 0, 0));
+                g.FillRectangle(bg, bx, by, sz.Width + 2, sz.Height);
+                g.DrawString(tag, font, Brushes.Yellow, bx + 1, by);
+            }
+
             // Tile-list click-to-highlight: outline every occurrence of the selected tile.
-            if (_highlightedTileId.HasValue && _tileUsageIndex.TryGetValue(_highlightedTileId.Value, out var highlightPositions))
+            if (!inGame && _highlightedTileId.HasValue && _tileUsageIndex.TryGetValue(_highlightedTileId.Value, out var highlightPositions))
             {
                 using var highlightPen = new Pen(Color.Cyan, 1);
                 foreach (var p in highlightPositions)
@@ -3897,8 +4088,37 @@ namespace Dragon_Radar
             if (hits.Count == 0)
             {
                 bool showBgMove = _showBgTagsCheck != null && _showBgTagsCheck.Checked;
-                if (_copiedEntity == null && !showBgMove) return;
                 var emptyMenu = new ContextMenuStrip();
+                int rx = location.X, ry = location.Y;
+                emptyMenu.Items.Add($"Mark point ({rx}, {ry})", null, (_, _) =>
+                {
+                    _pickedMapPoint = location;
+                    UpdatePickedCoordsMenu();
+                    statusLabel.Text = $"Picked location: X={rx}, Y={ry}";
+                    mapPictureBox.Invalidate();
+                });
+                emptyMenu.Items.Add($"Copy {rx}, {ry}", null, (_, _) =>
+                {
+                    Clipboard.SetText($"{rx}, {ry}");
+                    statusLabel.Text = $"Copied to clipboard: {rx}, {ry}";
+                });
+                if (_currentEntry != null)
+                {
+                    int rz = _currentEntry.Zone, ra = _currentEntry.Area, rv = Math.Max(1, (int)_currentEntry.Variation);
+                    emptyMenu.Items.Add($"Copy WarpToMapWithEntities({rz}, {ra}, {rv}, {rx}, {ry});", null, (_, _) =>
+                    {
+                        string s = $"WarpToMapWithEntities({rz}, {ra}, {rv}, {rx}, {ry});";
+                        Clipboard.SetText(s);
+                        statusLabel.Text = $"Copied: {s}";
+                    });
+                    emptyMenu.Items.Add($"Copy WalkToPosition(0, {rx}, {ry});", null, (_, _) =>
+                    {
+                        string s = $"WalkToPosition(0, {rx}, {ry});";
+                        Clipboard.SetText(s);
+                        statusLabel.Text = $"Copied: {s}";
+                    });
+                }
+                if (_copiedEntity != null || showBgMove) emptyMenu.Items.Add(new ToolStripSeparator());
                 if (_copiedEntity != null)
                 {
                     emptyMenu.Items.Add($"Paste {_copiedEntity.Label} here", null, (_, _) =>
@@ -4410,6 +4630,15 @@ namespace Dragon_Radar
                 return;
             }
 
+            if (_pickCoordsButton.Checked && e.Button == MouseButtons.Left)
+            {
+                _pickedMapPoint = e.Location;
+                UpdatePickedCoordsMenu();
+                statusLabel.Text = $"Picked location: X={e.X}, Y={e.Y} (use Point menu to copy X, Y or script lines).";
+                mapPictureBox.Invalidate();
+                return;
+            }
+
             if (e.Button == MouseButtons.Left && IsOnViewportEdge(e.Location))
             {
                 _draggingViewport = true;
@@ -4575,14 +4804,25 @@ namespace Dragon_Radar
                 _dragGrabOffset = new Point(e.Location.X - entity.X, e.Location.Y - entity.Y);
                 _dragStartPosition = new Point(entity.X, entity.Y);
                 _dragging = true;
+                UpdateStatusLabel();
             }
-
-            UpdateStatusLabel();
+            else
+            {
+                _pickedMapPoint = e.Location;
+                UpdatePickedCoordsMenu();
+                UpdateStatusLabel();
+                statusLabel.Text = $"Map location: X={e.X}, Y={e.Y} (use Point menu to copy X, Y or WarpToMap/WalkToPosition)";
+            }
             mapPictureBox.Invalidate();
         }
 
         private void mapPictureBox_MouseMove(object? sender, MouseEventArgs e)
         {
+            if (_currentMapBitmap != null && e.X >= 0 && e.Y >= 0 && e.X < _currentMapBitmap.Width && e.Y < _currentMapBitmap.Height)
+                _cursorCoordsLabel.Text = $"X: {e.X}, Y: {e.Y}";
+            else
+                _cursorCoordsLabel.Text = "X: -, Y: -";
+
             if (_draggingViewport)
             {
                 MoveViewportTo(new Point(e.X - _viewportGrabOffset.X, e.Y - _viewportGrabOffset.Y));
@@ -4717,7 +4957,7 @@ namespace Dragon_Radar
         // resize handles in image/drawing editors.
         private void UpdateResizeCursor(Point location)
         {
-            if (_copyingTileStamp || (_pasteTileStampCheck != null && _pasteTileStampCheck.Checked))
+            if (_pickCoordsButton.Checked || _copyingTileStamp || (_pasteTileStampCheck != null && _pasteTileStampCheck.Checked))
             {
                 mapPictureBox.Cursor = Cursors.Cross;
                 return;
