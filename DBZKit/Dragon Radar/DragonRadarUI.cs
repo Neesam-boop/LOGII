@@ -2457,7 +2457,7 @@ namespace Dragon_Radar
                 // 1. Triggers (doors/edges + script/dialog warps)
                 foreach (var ent in EntityReader.ReadMapTriggers(_rom, m))
                 {
-                    if (ReadDoorWarp(ent) is { } door)
+                    if (ReadDoorWarp(ent, m) is { } door)
                     {
                         string kind = door.Edge ? "Map edge" : "Door / warp";
                         Add(door.Zone, door.Area, new IncomingWarpSource(
@@ -2467,8 +2467,8 @@ namespace Dragon_Radar
                             $"{kind} -> Z{door.Zone} A{door.Area} ({door.X}, {door.Y})"));
                         continue;
                     }
-                    int rec = TriggerRecordAddress(ent);
-                    if (rec <= 0 || ResolveTriggerScriptPayload(ent) is not { } payload) continue;
+                    int rec = TriggerRecordAddress(ent, m);
+                    if (rec <= 0 || ResolveTriggerScriptPayload(ent, m) is not { } payload) continue;
                     _rom.PushPosition(rec);
                     uint handler = (uint)_rom.ReadInt();
                     _rom.PopPosition();
@@ -4403,13 +4403,22 @@ namespace Dragon_Radar
                 }
 
                 // Compact dark-glass pill badge in top-left corner when box is large enough
-                if (rect.Width >= 26 && rect.Height >= 13)
+                if (rect.Width >= 24 && rect.Height >= 13)
                 {
                     using var font = new Font("Segoe UI", 6.2f, FontStyle.Bold);
-                    var sz = g.MeasureString(label, font);
+                    string shownLabel = label;
+                    var sz = g.MeasureString(shownLabel, font);
+                    if (sz.Width + 6f > rect.Width - 4f)
+                    {
+                        shownLabel = ReadDoorWarp(entity) is { } w2 ? (w2.Edge ? "Edge" : "Warp")
+                            : label.StartsWith("Save") ? "Save"
+                            : label.StartsWith("Scouter") ? "Scouter"
+                            : $"T{triggerNum}";
+                        sz = g.MeasureString(shownLabel, font);
+                    }
                     float pw = Math.Min(rect.Width - 4f, sz.Width + 6f);
                     float ph = Math.Min(rect.Height - 4f, sz.Height + 1f);
-                    if (pw >= 16f && ph >= 9f)
+                    if (pw >= 14f && ph >= 9f)
                     {
                         var pill = new RectangleF(rect.X + 2.5f, rect.Y + 2.5f, pw, ph);
                         using var pillPath = RoundedRectPath(pill, 2.5f);
@@ -4420,7 +4429,7 @@ namespace Dragon_Radar
                         g.DrawPath(pillBorder, pillPath);
                         var prevClip = g.Clip;
                         g.SetClip(pill, CombineMode.Intersect);
-                        g.DrawString(label, font, txtBrush, pill.X + 3f, pill.Y + 0.5f);
+                        g.DrawString(shownLabel, font, txtBrush, pill.X + 3f, pill.Y + 0.5f);
                         g.Clip = prevClip;
                     }
                 }
@@ -6656,9 +6665,9 @@ namespace Dragon_Radar
         /// value that already came from ReadPointer(), so this returned null for every
         /// real trigger and Edit Script/Edit Dialogue were never actually enabled.
         /// </summary>
-        private TriggerScriptPayload? ResolveTriggerScriptPayload(Entity entity)
+        private TriggerScriptPayload? ResolveTriggerScriptPayload(Entity entity, MapEntry? mapEntry = null)
         {
-            int dataPtr = TriggerRecordAddress(entity);
+            int dataPtr = TriggerRecordAddress(entity, mapEntry);
             if (dataPtr <= 0 || dataPtr + 0x14 > _rom!.Length)
                 return null;
 
@@ -6708,15 +6717,18 @@ namespace Dragon_Radar
 
         // True for a trigger from MapEntry.mapTriggers[] ({condition, record} pairs), false for one from the
         // layout's own list (Map_VariationEntry +0x40/+0x44: bare record pointers, see ReadVariationTriggers).
-        private bool IsMainListTrigger(Entity entity) =>
-            _currentEntry != null && entity.SourceAddress >= _currentEntry.MapTriggers
-            && entity.SourceAddress < _currentEntry.MapTriggers + _currentEntry.TriggerCount * 8;
+        private bool IsMainListTrigger(Entity entity, MapEntry? mapEntry = null)
+        {
+            var entry = mapEntry ?? _currentEntry;
+            return entry != null && entity.SourceAddress >= entry.MapTriggers
+                && entity.SourceAddress < entry.MapTriggers + entry.TriggerCount * 8;
+        }
 
         // File offset of the trigger's record (the struct its +0 handler / +8 rectangle / +0x10 payload live in).
-        private int TriggerRecordAddress(Entity entity)
+        private int TriggerRecordAddress(Entity entity, MapEntry? mapEntry = null)
         {
             if (_rom == null || entity.Kind != EntityKind.Trigger || entity.SourceAddress <= 0) return 0;
-            _rom.PushPosition(entity.SourceAddress + (IsMainListTrigger(entity) ? 4 : 0));
+            _rom.PushPosition(entity.SourceAddress + (IsMainListTrigger(entity, mapEntry) ? 4 : 0));
             uint raw = (uint)_rom.ReadInt();
             _rom.PopPosition();
             int record = (int)(raw & 0x01FFFFFF);
@@ -6732,9 +6744,9 @@ namespace Dragon_Radar
         // edge strip: the player keeps their offset along the edge (player position + (target xy - this trigger's rect xy)).
         private readonly record struct DoorWarp(int Record, int Facing, int Zone, int Area, int Variation, int X, int Y, bool Edge = false);
 
-        private DoorWarp? ReadDoorWarp(Entity entity)
+        private DoorWarp? ReadDoorWarp(Entity entity, MapEntry? mapEntry = null)
         {
-            int record = TriggerRecordAddress(entity);
+            int record = TriggerRecordAddress(entity, mapEntry);
             if (record <= 0 || record + 0x18 > _rom!.Length) return null;
             _rom.PushPosition(record);
             uint handler = (uint)_rom.ReadInt();
