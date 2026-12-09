@@ -52,6 +52,7 @@ namespace Legacy
             SpawnItem,
             RemoveItem,
             PlayAudio,
+            PlayAudioBlocking,
             PlaySfxChar,
             PlayMusic,
             WarpToMap,
@@ -239,6 +240,7 @@ namespace Legacy
             AddBtn("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 });
             AddBtn("Play SFX", () => new VisualStep { Kind = StepKind.PlaySfxChar, A = 71, B = 35 });
             AddBtn("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 });
+            AddBtn("Screen Shake", () => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = 25, B = 80 });
             AddBtn("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 });
             AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true });
             AddBtn("Wait", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 });
@@ -425,6 +427,7 @@ namespace Legacy
             StepKind.SpawnItem => $"Spawn Item: {ItemName(s.A)}",
             StepKind.RemoveItem => $"Remove Item: {ItemName(s.A)}",
             StepKind.PlayAudio => $"Play Audio: Sound #{s.A}",
+            StepKind.PlayAudioBlocking => $"Screen Shake (Full Game) + SFX #43: Intensity {s.A}, {s.B}f",
             StepKind.PlaySfxChar => $"Play SFX: {CharName(s.A)}, Sound #{s.B}",
             StepKind.PlayMusic => $"Play Music: Track #{s.A}",
             StepKind.WarpToMap => $"Warp ({(s.Flag ? "With" : "No")} Entities): Z{s.A} A{s.B} v{s.C} at ({s.D}, {s.E})",
@@ -589,6 +592,9 @@ namespace Legacy
                         break;
                     case StepKind.PlayAudio:
                         lines.Add($"{pad}PlayAudio({s.A});");
+                        break;
+                    case StepKind.PlayAudioBlocking:
+                        lines.Add($"{pad}PlayAudioBlocking({s.A}, {s.B}); // Full-game screen shake + SFX #43");
                         break;
                     case StepKind.PlaySfxChar:
                         lines.Add($"{pad}PlaySFX({s.A}, {s.B}); // {CharName(s.A)}");
@@ -826,6 +832,7 @@ namespace Legacy
                     ("SpawnItem", >= 1) => new VisualStep { Kind = StepKind.SpawnItem, A = args[0] },
                     ("RemoveItem", >= 1) => new VisualStep { Kind = StepKind.RemoveItem, A = args[0] },
                     ("PlayAudio", 1) => new VisualStep { Kind = StepKind.PlayAudio, A = args[0] },
+                    ("PlayAudioBlocking", 2) => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = args[0], B = args[1] },
                     ("PlaySFX", 2) => new VisualStep { Kind = StepKind.PlaySfxChar, A = args[0], B = args[1] },
                     ("PlayMusic", 1) => new VisualStep { Kind = StepKind.PlayMusic, A = args[0] },
                     ("WarpToMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
@@ -1331,6 +1338,17 @@ namespace Legacy
                         playBtn.Click += (_, _) => PlaySfx(s.A);
                         stopBtn.Click += (_, _) => StopAudio();
                         AddRow("Audio / SFX ID:", Num(s.A, 0, AudioTables.SfxCount - 1, v => s.A = v), playBtn, stopBtn);
+                        break;
+                    }
+
+                case StepKind.PlayAudioBlocking:
+                    {
+                        var playBtn = new Button { Text = "Play SFX #43", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+                        var stopBtn = new Button { Text = "Stop", AutoSize = true, Margin = new Padding(4, 0, 0, 0) };
+                        playBtn.Click += (_, _) => PlaySfx(43);
+                        stopBtn.Click += (_, _) => StopAudio();
+                        AddRow("Intensity (0-255):", Num(s.A, 0, 255, v => s.A = v), playBtn, stopBtn);
+                        AddRow("Duration (frames):", Num(s.B, 1, 65535, v => s.B = v));
                         break;
                     }
 

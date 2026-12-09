@@ -101,8 +101,8 @@ namespace Legacy.Zenkai
             new(62, "SetEntityPositionInstant", 3, "sub_800A44E"),   // TELEPORT (character index, x, y): confirmed by playing a script that uses it; IDA: BytecodeVM_SetEntityPositionInstant
             new(63, "BeginCommandBatch", 0),
             new(64, "CommitCommandBatch", 0),
-            // ARITY CORRECTED 2026-09-16: was 1, confirmed via IDA decompile (0x800A5BE)
-            // it pops 2 values -- see opcode_data.js for details (semantics still unclear).
+            // Confirmed via 0x800A5BE: plays hardcoded SFX #43 (0x080E15B0 + 0x204) and triggers
+            // a full-game screen shake via sub_800DED0(0, duration, intensity) (not tied to a char ID).
             new(65, "PlayAudioBlocking", 2),
             new(66, "Deprecated_ShowImage", 0),
             new(67, "WaitForConfirmButton", 0, "sub_800A622"),

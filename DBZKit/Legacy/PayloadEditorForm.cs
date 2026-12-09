@@ -45,8 +45,11 @@ namespace Legacy
 
             public bool Highlighted;     // part of the conversations asked for (quest or idle); the others are drawn grey
 
-            public bool IsLocked => IsEnd || RawEntry != null;
-            public string Key() => IsLocked ? "" : IsScript ? Text : $"{Character}|{Position}|{Center}|{Text.Replace("\r\n", "\n")}";
+            public bool IsLocked => IsEnd;
+            public string Key() => IsEnd ? ""
+                : RawEntry != null ? $"JUMP|{JumpTarget}"
+                : IsScript ? Text
+                : $"{Character}|{Position}|{Center}|{Text.Replace("\r\n", "\n")}|{Convert.ToHexString(ArgScript ?? Array.Empty<byte>())}";
             public bool Unchanged => OriginalEntryOffset > 0 && (IsLocked || Key() == OriginalKey);
         }
 
@@ -58,8 +61,13 @@ namespace Legacy
         private readonly TabControl _scriptTabs = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly VisualScriptBuilder _visualBuilder = new() { Dock = DockStyle.Fill };
         private readonly TextBox _message = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Font = new Font("Consolas", 10f) };
-        private readonly NumericUpDown _character = new() { Minimum = 0, Maximum = 255, Width = 60 };
+        private readonly NumericUpDown _character = new() { Minimum = 0, Maximum = 255, Width = 56 };
+        private readonly ComboBox _speakerCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
         private readonly Panel _messagePanel = new() { Dock = DockStyle.Fill, Visible = false };
+        private readonly Panel _argPanel = new() { Dock = DockStyle.Bottom, Height = 64, Padding = new Padding(4) };
+        private readonly TextBox _argScriptBox = new() { Dock = DockStyle.Fill, Font = new Font("Consolas", 9f) };
+        private readonly Panel _jumpPanel = new() { Dock = DockStyle.Fill, Visible = false, Padding = new Padding(16) };
+        private readonly TextBox _jumpTargetBox = new() { Width = 140, Font = new Font("Consolas", 10f) };
         private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) };
 
         // Live preview of the selected message: portrait, box position and width (see DialogPreview).
@@ -128,10 +136,16 @@ namespace Legacy
             if (rawScript) left.Visible = false; // a single plain script -- nothing to list
 
             // ---- right: the editor for the selected step ----
-            var charLabel = new Label { Text = "Character ID:", AutoSize = true, Location = new Point(6, 9) };
-            _character.Location = new Point(90, 5);
+            for (int sid = 0; sid <= 114; sid++)
+                _speakerCombo.Items.Add(DialogPreview.SpeakerLabel(romForPreview, (byte)sid));
+            var charLabel = new Label { Text = "Speaker:", AutoSize = true, Location = new Point(6, 9) };
+            _speakerCombo.Location = new Point(62, 5);
+            _character.Location = new Point(278, 5);
+            _jumpOn.Location = new Point(346, 7);
+            _jumpTo.Location = new Point(476, 5);
             var top = new Panel { Dock = DockStyle.Top, Height = 32 };
             top.Controls.Add(charLabel);
+            top.Controls.Add(_speakerCombo);
             top.Controls.Add(_character);
             if (!rawScript)
             {
@@ -156,7 +170,44 @@ namespace Legacy
             _previewHolder.Controls.Add(_speakerInfo);
             previewInner.Resize += (_, _) => _preview.Left = Math.Max(4, (previewInner.Width - _preview.Width) / 2);
 
+            var argTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 26, WrapContents = false, Margin = new Padding(0) };
+            var argLbl = new Label { Text = "Arg Script (%s/%d):", AutoSize = true, Margin = new Padding(0, 5, 6, 0) };
+            var btnUpper = new Button { Text = "+ %s Active (UPPER)", AutoSize = true };
+            var btnNormal = new Button { Text = "+ %s Active", AutoSize = true };
+            var btnClearArg = new Button { Text = "Clear %s", AutoSize = true };
+            btnUpper.Click += (_, _) => InsertArgTemplate("PushActiveCharNameUpper();");
+            btnNormal.Click += (_, _) => InsertArgTemplate("PushActiveCharName();");
+            btnClearArg.Click += (_, _) =>
+            {
+                if (_shown == null) return;
+                _shown.ArgScript = null;
+                _argScriptBox.Text = "";
+                UpdatePreview();
+            };
+            argTop.Controls.AddRange(new Control[] { argLbl, btnUpper, btnNormal, btnClearArg });
+            _argPanel.Controls.Add(_argScriptBox);
+            _argPanel.Controls.Add(argTop);
+
+            var jumpLbl = new Label { AutoSize = true, Location = new Point(16, 16), Font = new Font("Segoe UI", 10f), Text = "Mode 5 Jump — Target Dialog Table Address (0x08XXXXXX):" };
+            _jumpTargetBox.Location = new Point(16, 46);
+            _jumpTargetBox.TextChanged += (_, _) =>
+            {
+                if (_loading || _shown == null || _shown.RawEntry == null) return;
+                string raw = _jumpTargetBox.Text.Trim();
+                if (raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) raw = raw[2..];
+                if (uint.TryParse(raw, System.Globalization.NumberStyles.HexNumber, null, out uint addr))
+                {
+                    uint romPtr = 0x08000000u | (addr & 0x00FFFFFFu);
+                    _shown.JumpTarget = (int)(addr & 0x00FFFFFFu);
+                    BitConverter.GetBytes(romPtr).CopyTo(_shown.RawEntry, 4);
+                    RefreshListLabelsQuiet();
+                }
+            };
+            _jumpPanel.Controls.Add(jumpLbl);
+            _jumpPanel.Controls.Add(_jumpTargetBox);
+
             _messagePanel.Controls.Add(_message);
+            _messagePanel.Controls.Add(_argPanel);
             _messagePanel.Controls.Add(_previewHolder);
             _messagePanel.Controls.Add(formatBar);
             _messagePanel.Controls.Add(top);
@@ -184,6 +235,7 @@ namespace Legacy
             };
             right.Controls.Add(_scriptTabs);
             right.Controls.Add(_messagePanel);
+            right.Controls.Add(_jumpPanel);
             right.Controls.Add(_info);
 
             // ---- bottom bar ----
@@ -258,7 +310,18 @@ namespace Legacy
             up.Click += (_, _) => MoveSelected(-1);
             down.Click += (_, _) => MoveSelected(1);
             _message.TextChanged += (_, _) => { if (!_loading) { RefreshListLabels(); UpdatePreview(); } };
-            _character.ValueChanged += (_, _) => { if (!_loading && _shown is { IsScript: false }) { _shown.Character = (byte)_character.Value; UpdatePreview(); } };
+            _speakerCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (_loading || _speakerCombo.SelectedIndex < 0) return;
+                _character.Value = _speakerCombo.SelectedIndex;
+            };
+            _character.ValueChanged += (_, _) =>
+            {
+                if (_loading) return;
+                int v = (int)_character.Value;
+                if (v < _speakerCombo.Items.Count && _speakerCombo.SelectedIndex != v) _speakerCombo.SelectedIndex = v;
+                if (_shown is { IsScript: false }) { _shown.Character = (byte)v; UpdatePreview(); }
+            };
             _position.SelectedIndexChanged += (_, _) => { if (!_loading && _shown is { IsScript: false }) { _shown.Position = (BoxPosition)_position.SelectedIndex; UpdatePreview(); } };
             _center.CheckedChanged += (_, _) => { if (!_loading && _shown is { IsScript: false }) { _shown.Center = _center.Checked; UpdatePreview(); } };
             check.Click += (_, _) => TryCompileAll(showSuccess: true);
@@ -380,12 +443,21 @@ namespace Legacy
                 if (!_shown.ScriptReadOnly && Lines(_script.Text) != Lines(_shown.Text)) _shown.Text = _script.Text;
                 return;
             }
+            if (_shown.RawEntry != null) return;
             _shown.Text = _message.Text;
             if (!_shown.IsScript)
             {
                 _shown.Character = (byte)_character.Value;
                 _shown.Position = (BoxPosition)Math.Max(0, _position.SelectedIndex);
                 _shown.Center = _center.Checked;
+                string argSrc = _argScriptBox.Text.Trim();
+                if (string.IsNullOrEmpty(argSrc))
+                    _shown.ArgScript = null;
+                else
+                {
+                    try { _shown.ArgScript = ZenkaiAssembler.Assemble(argSrc); }
+                    catch (Exception ex) { SetStatus($"Arg Script error: {ex.Message}", isError: true); }
+                }
             }
         }
 
@@ -399,14 +471,15 @@ namespace Legacy
 
             _loading = true;
             _shown = _steps[i];
-            _scriptTabs.Visible = _shown.IsScript && !_shown.IsLocked;
-            _messagePanel.Visible = !_shown.IsScript && !_shown.IsLocked;
-            _info.Visible = _shown.IsLocked;
+            _scriptTabs.Visible = _shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
+            _messagePanel.Visible = !_shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
+            _jumpPanel.Visible = _shown.RawEntry != null;
+            _info.Visible = _shown.IsEnd;
             if (_shown.IsEnd)
                 _info.Text = "End of a conversation.\r\n\r\nThe steps above run down to here and stop. Steps below belong to another conversation, " +
                              "started by a script's \"return N;\" (N = the number of its first step).\r\n\r\nThe table always finishes with one of these.";
             else if (_shown.RawEntry != null)
-                _info.Text = $"Jump: the conversation carries on in another dialog table, at 0x{0x08000000 | _shown.JumpTarget:X8}.\r\n\r\nIt can be moved or removed here, but not edited.";
+                _jumpTargetBox.Text = $"0x{0x08000000 | _shown.JumpTarget:X8}";
             else if (_shown.IsScript)
             {
                 _script.ReadOnly = false;
@@ -423,6 +496,8 @@ namespace Legacy
                 _unlockScriptBtn.Visible = false;
                 _message.Text = _shown.Text;
                 _character.Value = _shown.Character;
+                if (_shown.Character < _speakerCombo.Items.Count) _speakerCombo.SelectedIndex = _shown.Character;
+                _argScriptBox.Text = _shown.ArgScript != null ? ZenkaiDisassembler.Disassemble(_shown.ArgScript).Trim() : "";
                 _position.SelectedIndex = (int)_shown.Position;
                 _center.Checked = _shown.Center;
                 int next = _shown.Next != null ? _steps.IndexOf(_shown.Next) : -1;
@@ -448,10 +523,28 @@ namespace Legacy
                 _portraits[speaker] = cached;
             }
 
+            string previewText = DialogPreview.PreviewSubstitutedText(_message.Text, _shown.ArgScript);
+            var (hasWarn, warnMsg) = DialogPreview.CheckLineWidths(speaker, previewText);
             int style = DialogPreview.BoxStyle(speaker);
+            _speakerInfo.ForeColor = hasWarn ? Color.Firebrick : Color.DimGray;
             _speakerInfo.Text = $"Speaker {speaker}: {cached.What}  |  box {DialogPreview.BoxWidth(speaker)} px wide, style {style}." +
-                                (speaker != 0 && cached.Image == null ? "  (no portrait bitmap for this id)" : "");
-            _preview.SetContent(speaker, (BoxPosition)Math.Max(0, _position.SelectedIndex), _center.Checked, _message.Text, cached.Image);
+                                (speaker != 0 && cached.Image == null ? "  (no portrait bitmap for this id)" : "") +
+                                (hasWarn && warnMsg != null ? $"\r\n{warnMsg}" : "");
+            _preview.SetContent(speaker, (BoxPosition)Math.Max(0, _position.SelectedIndex), _center.Checked, previewText, cached.Image);
+        }
+
+        private void InsertArgTemplate(string zenkaiCode)
+        {
+            if (_shown == null || _shown.IsScript) return;
+            if (!_message.Text.Contains("%s"))
+            {
+                int pos = _message.SelectionStart;
+                _message.Text = _message.Text.Insert(pos, "%s");
+                _message.SelectionStart = pos + 2;
+            }
+            _argScriptBox.Text = zenkaiCode;
+            _shown.ArgScript = ZenkaiAssembler.Assemble(zenkaiCode);
+            UpdatePreview();
         }
 
         private void RefreshListLabelsQuiet()

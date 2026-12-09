@@ -86,6 +86,44 @@ namespace Legacy
             return Render(rom, index);
         }
 
+        public static string SpeakerLabel(byte[]? rom, byte speaker)
+        {
+            if (speaker == 0) return "0 — Narrator (No Portrait)";
+            if (speaker == 1) return "1 — Active Character (Live Player)";
+            if (speaker <= 7) return $"{speaker} — Party Slot {speaker - 2}";
+            if (speaker < PortraitEntries) return $"{speaker} — Portrait #{speaker}";
+            return $"{speaker} — Custom (No Portrait)";
+        }
+
+        public static string PreviewSubstitutedText(string raw, byte[]? argScript)
+        {
+            if (string.IsNullOrEmpty(raw) || argScript == null || argScript.Length == 0) return raw;
+            string sub = "[name]";
+            // Check if argScript calls PushActiveCharNameUpper (02 4B) or PushActiveCharName (02 0C)
+            for (int i = 0; i + 1 < argScript.Length; i++)
+            {
+                if (argScript[i] == 0x02 && argScript[i + 1] == 0x4B) { sub = "GOHAN"; break; }
+                if (argScript[i] == 0x02 && argScript[i + 1] == 0x0C) { sub = "Gohan"; break; }
+            }
+            return raw.Replace("%s", sub).Replace("%d", "0");
+        }
+
+        public static (bool HasWarning, string? Warning) CheckLineWidths(byte speaker, string displayText)
+        {
+            // GBA text box inner width is ~150 px (~25 chars in standard 6px font), 3 lines per page.
+            int maxChars = 25;
+            string clean = ExtractFormat(displayText.Replace("\r\n", "\n")).Text;
+            var lines = clean.Split('\n');
+            int longCount = lines.Count(l => l.Length > maxChars);
+            if (longCount > 0 && lines.Length > 3)
+                return (true, $"Warning: {lines.Length} lines (>3) and {longCount} line(s) > {maxChars} chars may wrap/clip in-game.");
+            if (longCount > 0)
+                return (true, $"Warning: {longCount} line(s) exceed ~{maxChars} chars and may wrap/clip in-game.");
+            if (lines.Length > 3)
+                return (true, $"Warning: {lines.Length} lines (>3 lines per GBA textbox).");
+            return (false, null);
+        }
+
         public static Bitmap? Render(byte[] rom, int index)
         {
             if (index < 0 || index >= PortraitEntries) return null;
@@ -150,7 +188,9 @@ namespace Legacy
             int alpha = ghostOnly ? 70 : faded ? 210 : 255;
 
             using (var fill = new SolidBrush(Color.FromArgb(alpha, 16, 24, 88))) g.FillRectangle(fill, box);
-            using (var border = new Pen(Color.FromArgb(alpha, 240, 240, 240), 2)) g.DrawRectangle(border, box);
+            bool style3 = DialogPreview.BoxStyle(_speaker) == 3;
+            var borderColor = style3 ? Color.FromArgb(alpha, 245, 205, 80) : Color.FromArgb(alpha, 240, 240, 240);
+            using (var border = new Pen(borderColor, 2)) g.DrawRectangle(border, box);
 
             if (!ghostOnly)
             {

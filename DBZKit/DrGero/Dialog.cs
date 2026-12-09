@@ -28,7 +28,7 @@ namespace DrGero.Quests
     /// detected-not-decoded: its redirect behavior lives in a vtable that was never
     /// traced (see Dialog_Format.md's own "not yet safe to author against" note).
     /// </summary>
-    public enum DialogLineKind { Text, Script, Interpolated }
+    public enum DialogLineKind { Text, Script, Interpolated, Jump }
 
     public sealed class DialogLine
     {
@@ -45,6 +45,7 @@ namespace DrGero.Quests
         // from Legacy.Zenkai.ZenkaiAssembler.Assemble("PickUpItem(5);").
         // Interpolated: see Text above.
         public byte[] ScriptBytes { get; init; } = Array.Empty<byte>();
+        public int TargetSequenceAddress { get; init; }
 
         /// <summary>Convenience for callers written against the old bool-only shape.</summary>
         public bool IsScript => Kind == DialogLineKind.Script;
@@ -53,6 +54,8 @@ namespace DrGero.Quests
         public static DialogLine Script(byte[] scriptBytes) => new() { Kind = DialogLineKind.Script, ScriptBytes = scriptBytes };
         public static DialogLine Interpolated(byte characterId, string format, byte[] argScriptBytes) =>
             new() { Kind = DialogLineKind.Interpolated, CharacterId = characterId, Text = format, ScriptBytes = argScriptBytes };
+        public static DialogLine Jump(int targetSequenceAddress) =>
+            new() { Kind = DialogLineKind.Jump, TargetSequenceAddress = targetSequenceAddress };
     }
 
     public sealed class DialogReadResult
@@ -193,6 +196,65 @@ namespace DrGero.Quests
                         }
                         lines.Add(DialogLine.TextLine(characterId, text));
                     }
+                    else if (mode == 4) // compressed format string inline at +8, arg script pointer at +4
+                    {
+                        if (!InBounds(rom, entryPtr, 9))
+                        {
+                            rom.PopPosition();
+                            return new DialogReadResult { Lines = lines, FullyUnderstood = false, Note = $"Entry {i} (mode 4) runs past the end of the ROM -- stopping here." };
+                        }
+                        rom.PushPosition(entryPtr + 3);
+                        byte characterId = (byte)rom.ReadByte();
+                        int argScriptPtr = rom.ReadPointer();
+                        rom.PopPosition();
+
+                        if (!InBounds(rom, argScriptPtr, 1))
+                        {
+                            rom.PopPosition();
+                            return new DialogReadResult { Lines = lines, FullyUnderstood = false, Note = $"Entry {i} (mode 4)'s script pointer is outside the ROM -- stopping here." };
+                        }
+
+                        int readLen = Math.Min(256, rom.Length - argScriptPtr);
+                        byte[] window = rom.ReadBytesAt(argScriptPtr, readLen);
+                        var instructions = InstructionDecoder.Decode(window);
+                        var endInstr = instructions.LastOrDefault(instr => instr.Opcode == 0x11);
+                        if (endInstr == null)
+                        {
+                            rom.PopPosition();
+                            return new DialogReadResult { Lines = lines, FullyUnderstood = false, Note = $"Entry {i} (mode 4)'s script didn't terminate within {readLen} bytes -- stopping here." };
+                        }
+                        byte[] scriptBytes = window[..(endInstr.Offset + 1)];
+
+                        string? format = null;
+                        rom.PushPosition(entryPtr + 8);
+                        try
+                        {
+                            var decompressed = JCALG1.DecompressSequential(rom, expectedOutputSize: 4096);
+                            int nul = Array.IndexOf(decompressed.Data, (byte)0);
+                            format = System.Text.Encoding.ASCII.GetString(decompressed.Data, 0, nul >= 0 ? nul : decompressed.Data.Length);
+                        }
+                        catch { }
+                        finally { rom.PopPosition(); }
+
+                        if (format == null)
+                        {
+                            rom.PopPosition();
+                            return new DialogReadResult { Lines = lines, FullyUnderstood = false, Note = $"Entry {i} (mode 4) didn't decompress cleanly -- stopping here." };
+                        }
+                        lines.Add(DialogLine.Interpolated(characterId, format, scriptBytes));
+                    }
+                    else if (mode == 5) // jump to another dialog sequence[] table at +4
+                    {
+                        if (!InBounds(rom, entryPtr, 8))
+                        {
+                            rom.PopPosition();
+                            return new DialogReadResult { Lines = lines, FullyUnderstood = false, Note = $"Entry {i} (mode 5) runs past the end of the ROM -- stopping here." };
+                        }
+                        rom.PushPosition(entryPtr + 4);
+                        int targetAddr = rom.ReadPointer();
+                        rom.PopPosition();
+                        lines.Add(DialogLine.Jump(targetAddr));
+                    }
                     else
                     {
                         rom.PopPosition();
@@ -200,7 +262,7 @@ namespace DrGero.Quests
                         {
                             Lines = lines,
                             FullyUnderstood = false,
-                            Note = $"Entry {i} is mode {mode} (compressed+interpolated text, or jump) -- not supported for editing yet, stopping here.",
+                            Note = $"Entry {i} has unknown mode {mode} -- stopping here.",
                         };
                     }
 
@@ -389,6 +451,22 @@ namespace DrGero.Quests
                             // final byte stays 0 -- NUL terminator
 
                             rom.WriteBytesAt(fileOffset, blob);
+                            entryAddress = 0x08000000 | fileOffset;
+                            break;
+                        }
+
+                    case DialogLineKind.Jump:
+                        {
+                            byte[] entryBytes = new byte[8];
+                            entryBytes[0] = (byte)(nextIndex & 0xFF);
+                            entryBytes[1] = (byte)(nextIndex >> 8);
+                            entryBytes[2] = 5; // mode 5
+                            entryBytes[3] = 0;
+                            uint targetPtr = line.TargetSequenceAddress == 0 ? 0u : (uint)(0x08000000 | (line.TargetSequenceAddress & 0x00FFFFFF));
+                            BitConverter.GetBytes(targetPtr).CopyTo(entryBytes, 4);
+
+                            int fileOffset = rom.AllocateFreeSpace(entryBytes.Length);
+                            rom.WriteBytesAt(fileOffset, entryBytes);
                             entryAddress = 0x08000000 | fileOffset;
                             break;
                         }
