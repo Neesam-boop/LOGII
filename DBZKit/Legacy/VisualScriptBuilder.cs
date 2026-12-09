@@ -53,6 +53,7 @@ namespace Legacy
             RemoveItem,
             PlayAudio,
             PlayAudioBlocking,
+            TriggerMapEvent,
             PlaySfxChar,
             PlayMusic,
             WarpToMap,
@@ -241,6 +242,7 @@ namespace Legacy
             AddBtn("Play SFX", () => new VisualStep { Kind = StepKind.PlaySfxChar, A = 71, B = 35 });
             AddBtn("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 });
             AddBtn("Screen Shake", () => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = 25, B = 80 });
+            AddBtn("Trigger Map Event", () => new VisualStep { Kind = StepKind.TriggerMapEvent, A = 1 });
             AddBtn("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 });
             AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true });
             AddBtn("Wait", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 });
@@ -428,6 +430,7 @@ namespace Legacy
             StepKind.RemoveItem => $"Remove Item: {ItemName(s.A)}",
             StepKind.PlayAudio => $"Play Audio: Sound #{s.A}",
             StepKind.PlayAudioBlocking => $"Screen Shake (Full Game) + SFX #43: Intensity {s.A}, {s.B}f",
+            StepKind.TriggerMapEvent => $"Trigger Map Event #{s.A}",
             StepKind.PlaySfxChar => $"Play SFX: {CharName(s.A)}, Sound #{s.B}",
             StepKind.PlayMusic => $"Play Music: Track #{s.A}",
             StepKind.WarpToMap => $"Warp ({(s.Flag ? "With" : "No")} Entities): Z{s.A} A{s.B} v{s.C} at ({s.D}, {s.E})",
@@ -595,6 +598,9 @@ namespace Legacy
                         break;
                     case StepKind.PlayAudioBlocking:
                         lines.Add($"{pad}PlayAudioBlocking({s.A}, {s.B}); // Full-game screen shake + SFX #43");
+                        break;
+                    case StepKind.TriggerMapEvent:
+                        lines.Add($"{pad}TriggerMapEvent({s.A});");
                         break;
                     case StepKind.PlaySfxChar:
                         lines.Add($"{pad}PlaySFX({s.A}, {s.B}); // {CharName(s.A)}");
@@ -833,6 +839,7 @@ namespace Legacy
                     ("RemoveItem", >= 1) => new VisualStep { Kind = StepKind.RemoveItem, A = args[0] },
                     ("PlayAudio", 1) => new VisualStep { Kind = StepKind.PlayAudio, A = args[0] },
                     ("PlayAudioBlocking", 2) => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = args[0], B = args[1] },
+                    ("TriggerMapEvent", 1) => new VisualStep { Kind = StepKind.TriggerMapEvent, A = args[0] },
                     ("PlaySFX", 2) => new VisualStep { Kind = StepKind.PlaySfxChar, A = args[0], B = args[1] },
                     ("PlayMusic", 1) => new VisualStep { Kind = StepKind.PlayMusic, A = args[0] },
                     ("WarpToMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
@@ -1351,6 +1358,10 @@ namespace Legacy
                         AddRow("Duration (frames):", Num(s.B, 1, 65535, v => s.B = v));
                         break;
                     }
+
+                case StepKind.TriggerMapEvent:
+                    AddRow("Map Event ID:", Num(s.A, 0, 255, v => s.A = v));
+                    break;
 
                 case StepKind.PlaySfxChar:
                     {
