@@ -185,6 +185,28 @@ namespace Legacy
                 UpdatePreview();
             };
             argTop.Controls.AddRange(new Control[] { argLbl, btnUpper, btnNormal, btnClearArg });
+            _argScriptBox.TextChanged += (_, _) =>
+            {
+                if (_loading || _shown is not { IsScript: false }) return;
+                string src = _argScriptBox.Text.Trim();
+                if (string.IsNullOrEmpty(src))
+                {
+                    _shown.ArgScript = null;
+                    SetStatus("", isError: false);
+                    UpdatePreview();
+                    return;
+                }
+                try
+                {
+                    _shown.ArgScript = ZenkaiAssembler.Assemble(src);
+                    SetStatus("", isError: false);
+                    UpdatePreview();
+                }
+                catch (Exception ex)
+                {
+                    SetStatus($"Arg Script error: {ex.Message}", isError: true);
+                }
+            };
             _argPanel.Controls.Add(_argScriptBox);
             _argPanel.Controls.Add(argTop);
 
@@ -418,6 +440,19 @@ namespace Legacy
 
             if (_steps.Count == 0) { _shown = null; _scriptTabs.Visible = false; _messagePanel.Visible = false; return; }
             _list.SelectedIndex = Math.Clamp(selectIndex, 0, _steps.Count - 1);
+            if (_shown is { IsScript: false, IsEnd: false, RawEntry: null })
+            {
+                string argSrc = _argScriptBox.Text.Trim();
+                if (!string.IsNullOrEmpty(argSrc))
+                {
+                    try { _shown.ArgScript = ZenkaiAssembler.Assemble(argSrc); }
+                    catch (Exception ex)
+                    {
+                        SetStatus($"Arg Script error: {ex.Message}", isError: true);
+                        return false;
+                    }
+                }
+            }
             if (_rawScript) ShowSelected(); // list is hidden but still drives selection
         }
 

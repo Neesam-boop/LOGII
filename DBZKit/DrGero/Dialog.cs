@@ -182,7 +182,7 @@ namespace DrGero.Quests
                         {
                             var decompressed = JCALG1.DecompressSequential(rom, expectedOutputSize: 4096);
                             int nul = Array.IndexOf(decompressed.Data, (byte)0);
-                            text = System.Text.Encoding.ASCII.GetString(decompressed.Data, 0, nul >= 0 ? nul : decompressed.Data.Length);
+                            text = System.Text.Encoding.ASCII.GetString(decompressed.Data, 0, nul >= 0 ? nul : decompressed.Data.Length).Replace('\x0B', '\n');
                         }
                         catch
                         {
@@ -231,7 +231,7 @@ namespace DrGero.Quests
                         {
                             var decompressed = JCALG1.DecompressSequential(rom, expectedOutputSize: 4096);
                             int nul = Array.IndexOf(decompressed.Data, (byte)0);
-                            format = System.Text.Encoding.ASCII.GetString(decompressed.Data, 0, nul >= 0 ? nul : decompressed.Data.Length);
+                            format = System.Text.Encoding.ASCII.GetString(decompressed.Data, 0, nul >= 0 ? nul : decompressed.Data.Length).Replace('\x0B', '\n');
                         }
                         catch { }
                         finally { rom.PopPosition(); }
@@ -296,7 +296,7 @@ namespace DrGero.Quests
                 if (b == 0) break;
                 bytes.Add(b);
             }
-            return System.Text.Encoding.ASCII.GetString(bytes.ToArray());
+            return System.Text.Encoding.ASCII.GetString(bytes.ToArray()).Replace('\x0B', '\n');
         }
     }
 
@@ -433,7 +433,7 @@ namespace DrGero.Quests
                             // Layout: [NextIndex(2)][mode=3(1)][CharacterId(1)][FormatStringPtr(4)]
                             // [arg script bytes...][format string bytes + NUL], all in one blob so
                             // FormatStringPtr can point at the tail of the SAME allocation.
-                            byte[] formatBytes = System.Text.Encoding.ASCII.GetBytes(line.Text);
+                            byte[] formatBytes = System.Text.Encoding.ASCII.GetBytes(line.Text.Replace("\r\n", "\n").Replace('\n', '\x0B'));
                             int headerLen = 8;
                             int blobLen = headerLen + line.ScriptBytes.Length + formatBytes.Length + 1;
 
@@ -473,7 +473,7 @@ namespace DrGero.Quests
 
                     default: // Text
                         {
-                            byte[] textBytes = System.Text.Encoding.ASCII.GetBytes(line.Text);
+                            byte[] textBytes = System.Text.Encoding.ASCII.GetBytes(line.Text.Replace("\r\n", "\n").Replace('\n', '\x0B'));
                             byte[] entryBytes = new byte[4 + textBytes.Length + 1];
                             entryBytes[0] = (byte)(nextIndex & 0xFF);
                             entryBytes[1] = (byte)(nextIndex >> 8);
