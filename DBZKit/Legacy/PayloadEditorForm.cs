@@ -440,19 +440,6 @@ namespace Legacy
 
             if (_steps.Count == 0) { _shown = null; _scriptTabs.Visible = false; _messagePanel.Visible = false; return; }
             _list.SelectedIndex = Math.Clamp(selectIndex, 0, _steps.Count - 1);
-            if (_shown is { IsScript: false, IsEnd: false, RawEntry: null })
-            {
-                string argSrc = _argScriptBox.Text.Trim();
-                if (!string.IsNullOrEmpty(argSrc))
-                {
-                    try { _shown.ArgScript = ZenkaiAssembler.Assemble(argSrc); }
-                    catch (Exception ex)
-                    {
-                        SetStatus($"Arg Script error: {ex.Message}", isError: true);
-                        return false;
-                    }
-                }
-            }
             if (_rawScript) ShowSelected(); // list is hidden but still drives selection
         }
 
@@ -640,6 +627,20 @@ namespace Legacy
         private List<byte[]?>? TryCompileAll(bool showSuccess)
         {
             CommitShown();
+            if (_shown is { IsScript: false, IsEnd: false, RawEntry: null })
+            {
+                string argSrc = _argScriptBox.Text.Trim();
+                if (!string.IsNullOrEmpty(argSrc))
+                {
+                    try { _shown.ArgScript = ZenkaiAssembler.Assemble(argSrc); }
+                    catch (Exception ex)
+                    {
+                        SetStatus($"Arg Script error: {ex.Message}", isError: true);
+                        return null;
+                    }
+                }
+            }
+
             var compiled = new List<byte[]?>();
             for (int i = 0; i < _steps.Count; i++)
             {
