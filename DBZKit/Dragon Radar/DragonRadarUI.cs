@@ -2309,11 +2309,40 @@ namespace Dragon_Radar
             try
             {
                 if (!isDialog)
+                {
                     scripts.Add(_rom.ReadBytesAt(address, Math.Min(512, _rom.Length - address)));
-                else if (DrGero.Quests.DialogTableReader.Read(_rom, address, out _) is { } table)
-                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                }
                 else
-                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, address).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+                {
+                    var visitedTables = new HashSet<int>();
+                    var pendingTables = new Queue<int>();
+                    pendingTables.Enqueue(address);
+                    while (pendingTables.Count > 0)
+                    {
+                        int tblAddr = pendingTables.Dequeue();
+                        if (tblAddr <= 0 || tblAddr >= _rom.Length || !visitedTables.Add(tblAddr)) continue;
+                        if (DrGero.Quests.DialogTableReader.Read(_rom, tblAddr, out _) is { } table)
+                        {
+                            foreach (var slot in table)
+                            {
+                                if (slot.Line is { Kind: DrGero.Quests.DialogLineKind.Script })
+                                    scripts.Add(slot.Line.ScriptBytes);
+                                else if (slot.RawEntry != null && slot.JumpTarget > 0)
+                                    pendingTables.Enqueue(slot.JumpTarget);
+                            }
+                        }
+                        else
+                        {
+                            foreach (var l in DrGero.Quests.DialogReader.Read(_rom, tblAddr).Lines)
+                            {
+                                if (l.Kind == DrGero.Quests.DialogLineKind.Script)
+                                    scripts.Add(l.ScriptBytes);
+                                else if (l.Kind == DrGero.Quests.DialogLineKind.Jump && l.TargetSequenceAddress > 0)
+                                    pendingTables.Enqueue(l.TargetSequenceAddress);
+                            }
+                        }
+                    }
+                }
             }
             catch { return results; }
 
