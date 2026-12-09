@@ -1861,6 +1861,7 @@ namespace Dragon_Radar
         private Panel _enemyStatsPanel = null!;
         private NumericUpDown _enemyHp = null!, _enemyStr = null!, _enemyPow = null!, _enemyEnd = null!;
         private ExpEditor _enemyExp = null!;
+        private CheckBox _enemyBoss = null!;
         private Label _enemyStatsNote = null!, _enemyCountLabel = null!;
 
         private static NumericUpDown StatBox(int max) => new() { Minimum = 0, Maximum = max, Width = 90 };
@@ -1877,14 +1878,15 @@ namespace Dragon_Radar
             }
             Cell("HP", _enemyHp); Cell("STR", _enemyStr);
             Cell("POW", _enemyPow); Cell("END", _enemyEnd);
+            _enemyBoss = new CheckBox { Text = "Boss enemy (HP bar + stay standing at 0 HP)", AutoSize = true, Margin = new Padding(0, 6, 0, 2) };
             var apply = new Button { Text = "Apply to this enemy", AutoSize = true };
             apply.Click += (_, _) => ApplySelectedEnemyStats();
             _enemyStatsNote = new Label { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = SystemColors.GrayText };
             _enemyCountLabel = new Label { AutoSize = true, MaximumSize = new Size(330, 0), Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 0, 0, 4) };
             var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Location = new Point(8, 6) };
-            stack.Controls.AddRange([_enemyCountLabel, grid, new Label { Text = "EXP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 6, 0, 0) },
+            stack.Controls.AddRange([_enemyCountLabel, grid, _enemyBoss, new Label { Text = "EXP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 6, 0, 0) },
                 _enemyExp, apply, _enemyStatsNote]);
-            _enemyStatsPanel = new Panel { Dock = DockStyle.Top, Height = 360, Visible = false, AutoScroll = true };
+            _enemyStatsPanel = new Panel { Dock = DockStyle.Top, Height = 390, Visible = false, AutoScroll = true };
             _enemyStatsPanel.Controls.Add(stack);
             propertiesTabPage.Controls.Add(_enemyStatsPanel);
             BuildEnemyBehaviourPanel();
@@ -1907,6 +1909,8 @@ namespace Dragon_Radar
             _enemyExp.ExpTable = EnemyStats.ExpTable(_rom, _game.Config); // this ROM's table (a different ROM may be open now)
             _enemyExp.ExactAllowed = true; // an unsaved enemy is written into the ROM on Apply
             _enemyExp.Load(s.Exp, entity.SourceAddress != 0 ? EnemyRecords.ReadExactExp(_rom, entity.SourceAddress) : null);
+            _enemyBoss.Enabled = EnemyStats.SupportsBossToggle(_game.Config);
+            _enemyBoss.Checked = _enemyBoss.Enabled && EnemyStats.IsBoss(_rom, _game.Config, entity.StatIndex);
             int sharing = EnemyStats.CountUsers(_rom, _game.MapEntries, entity.StatIndex);
             if (entity.SourceAddress == 0) sharing++; // this one isn't written into the ROM yet
             int total = EnemyRecords.EnumerateRecords(_rom, _game.MapEntries).Count();
@@ -1957,6 +1961,8 @@ namespace Dragon_Radar
                     Index = index, Hp = (int)_enemyHp.Value, Str = (int)_enemyStr.Value, Pow = (int)_enemyPow.Value,
                     End = (int)_enemyEnd.Value, Exp = _enemyExp.Value, // 0 in Exact mode
                 });
+                if (_enemyBoss.Enabled)
+                    EnemyStats.SetBoss(_rom, _game.Config, index, _enemyBoss.Checked);
                 _dirty = true;
                 string expText = _enemyExp.IsExact ? $" It gives exactly {_enemyExp.ExactAmount:N0} EXP at every level." : "";
                 statusLabel.Text = (index != s.Index

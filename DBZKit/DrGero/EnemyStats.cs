@@ -159,6 +159,28 @@ namespace DrGero
         public static void SetDamageTaken(ROM rom, Game game, int index, int physical, int ki) =>
             rom.WriteBytesAt(TableAddress(rom, game) + index * EntrySize + 0x0F, [(byte)Math.Clamp(physical, 0, 255), (byte)Math.Clamp(ki, 0, 255)]);
 
+        public const uint DefaultDefeatNode = 0x086D2B6Cu;
+        public const uint BossDefeatNode = 0x086FF3C4u;
+
+        public static bool SupportsBossToggle(Game game) => game.ScouterStatsOffset == 0x6D56AC;
+
+        public static uint DefeatNode(ROM rom, Game game, int index)
+        {
+            int table = TableAddress(rom, game);
+            if (table <= 0 || index < 0 || index >= Capacity(rom, table) || table + (index + 1) * EntrySize > rom.Length) return 0;
+            return (uint)U32(rom, table + index * EntrySize + 0x14);
+        }
+
+        public static bool IsBoss(ROM rom, Game game, int index) => DefeatNode(rom, game, index) == BossDefeatNode;
+
+        public static void SetBoss(ROM rom, Game game, int index, bool boss)
+        {
+            if (!SupportsBossToggle(game)) return;
+            int table = TableAddress(rom, game);
+            if (table <= 0 || index < 0 || index >= Capacity(rom, table) || table + (index + 1) * EntrySize > rom.Length) return;
+            rom.PatchInt32(table + index * EntrySize + 0x14, unchecked((int)(boss ? BossDefeatNode : DefaultDefeatNode)));
+        }
+
         public const int MaxLevel = 50;
 
         /// <summary>
