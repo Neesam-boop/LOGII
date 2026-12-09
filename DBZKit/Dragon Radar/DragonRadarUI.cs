@@ -2576,6 +2576,116 @@ namespace Dragon_Radar
             mapPictureBox.Invalidate();
         }
 
+        private sealed record CharMoveRef(string SourceLabel, PreviewMoveStep Step, Entity? SourceEntity);
+
+        private List<PreviewStep> ExtractPreviewStepsFromAddress(int addr, bool isDialog)
+        {
+            var steps = new List<PreviewStep>();
+            if (_rom == null || addr <= 0 || addr >= _rom.Length) return steps;
+            var scripts = new List<byte[]>();
+            try
+            {
+                if (!isDialog)
+                    scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
+                else if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
+                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                else
+                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+            }
+            catch { return steps; }
+
+            foreach (var bytes in scripts)
+            {
+                var pushed = new List<long>();
+                foreach (var ins in DrGero.Quests.InstructionDecoder.Decode(bytes))
+                {
+                    if (ins.Opcode is 0x00 or 0x01 or 0x1D) { pushed.AddRange(ins.Args); continue; }
+                    if (ins.Opcode == 0x06 && pushed.Count >= 1) { pushed[^1] = -pushed[^1]; continue; }
+                    if (ins.Opcode is 0x07 or 0x08 or 0x09 && pushed.Count >= 2)
+                    {
+                        long r = pushed[^1], l = pushed[^2];
+                        pushed.RemoveRange(pushed.Count - 2, 2);
+                        pushed.Add(ins.Opcode == 0x07 ? l + r : ins.Opcode == 0x08 ? l - r : l * r);
+                        continue;
+                    }
+                    if (ins.Opcode == 0x02)
+                    {
+                        if (ins.StepIndex is 35 or 36 or 38 or 39 && pushed.Count >= 5)
+                        {
+                            var a = pushed.Skip(pushed.Count - 5).ToArray();
+                            steps.Add(new PreviewWarpStep((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]));
+                        }
+                        else if (ins.StepIndex == 31 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewPanStep((int)a[0], (int)a[1], (int)a[2]));
+                        }
+                        else if (ins.StepIndex == 51 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewSpawnStep((int)a[0], (int)a[1], (int)a[2]));
+                        }
+                        else if (ins.StepIndex is 53 or 54 or 62 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: ins.StepIndex == 62, Fly: ins.StepIndex == 54));
+                        }
+                    }
+                    pushed.Clear();
+                }
+            }
+            return steps;
+        }
+
+        private List<CharMoveRef> FindMapMovesForChar(int charId)
+        {
+            var results = new List<CharMoveRef>();
+            if (_rom == null || _currentEntry == null) return results;
+
+            void ScanSteps(string label, List<PreviewStep> steps, Entity? srcEnt)
+            {
+                foreach (var st in steps)
+                {
+                    if (st is PreviewMoveStep mv && mv.CharId == charId)
+                        results.Add(new CharMoveRef(label, mv, srcEnt));
+                }
+            }
+
+            foreach (var ent in _currentEntities)
+            {
+                if (ent.Kind == EntityKind.Trigger)
+                {
+                    int rec = TriggerRecordAddress(ent);
+                    if (rec <= 0 || ResolveTriggerScriptPayload(ent) is not { } payload) continue;
+                    _rom.PushPosition(rec);
+                    uint handler = (uint)_rom.ReadInt();
+                    _rom.PopPosition();
+                    bool isDialog = handler != TriggerScriptHandler;
+                    ScanSteps($"Trigger ({ent.X},{ent.Y})", ExtractPreviewStepsFromAddress(payload.ScriptAddress, isDialog), ent);
+                }
+                else if (ent.Kind is EntityKind.Enemy or EntityKind.Character && ent.SourceAddress > 0)
+                {
+                    int actionObj = EnemyRecords.ActionObject(_rom, ent.SourceAddress);
+                    if (actionObj <= 0 || actionObj + 8 > _rom.Length) continue;
+                    int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
+                    if (func is not (EnemyRecords.RunScriptFunc or EnemyRecords.RunDialogFunc)) continue;
+                    uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
+                    if (ptr is < 0x08000000 or >= 0x0A000000) continue;
+                    ScanSteps($"{ent.Kind} ({ent.X},{ent.Y})", ExtractPreviewStepsFromAddress((int)(ptr & 0x01FFFFFF), func == EnemyRecords.RunDialogFunc), ent);
+                }
+            }
+
+            foreach (var (ptr, label) in new[] {
+                (_currentEntry.EntryScript, "Enter script"),
+                (_currentEntry.ExitScript, "Exit script"),
+                (_currentEntry.VariationScript, "Variation script") })
+            {
+                if (ptr > 0) ScanSteps(label, ExtractPreviewStepsFromAddress(ptr, false), null);
+            }
+
+            return results;
+        }
+
         private List<PreviewStep> ExtractPreviewSteps(Entity entity)
         {
             var steps = new List<PreviewStep>();
@@ -2682,6 +2792,12 @@ namespace Dragon_Radar
             var steps = ExtractPreviewSteps(entity);
             _previewCompletedPaths.Clear();
             _previewCharPos.Clear();
+
+            if (steps.Count == 0 && entity.Kind is EntityKind.Character or EntityKind.Enemy)
+            {
+                foreach (var mr in FindMapMovesForChar(entity.TypeId))
+                    steps.Add(mr.Step);
+            }
 
             if (steps.Count == 0)
             {
@@ -4179,6 +4295,25 @@ namespace Dragon_Radar
                         int w = (DotRadius * 2) + 4;
                         int h = (DotRadius * 2) + 4;
                         g.DrawRectangle(selectPen, entity.X - w / 2, entity.Y - h / 2, w, h);
+                    }
+                }
+            }
+
+            if (!_previewRunning && !inGame && _selectedIndex >= 0 && _selectedIndex < _currentEntities.Count)
+            {
+                var selEnt = _currentEntities[_selectedIndex];
+                if (selEnt.Kind is EntityKind.Character or EntityKind.Enemy)
+                {
+                    var curFrom = new PointF(selEnt.X, selEnt.Y);
+                    foreach (var mr in FindMapMovesForChar(selEnt.TypeId))
+                    {
+                        var to = new PointF(mr.Step.TargetX, mr.Step.TargetY);
+                        using var pen = new Pen(mr.Step.Fly ? Color.Cyan : Color.Lime, 2f) { DashStyle = DashStyle.Dash };
+                        g.DrawLine(pen, curFrom, to);
+                        g.DrawEllipse(Pens.Yellow, to.X - 5, to.Y - 5, 10, 10);
+                        using var font = new Font("Consolas", 7f, FontStyle.Bold);
+                        g.DrawString($"({mr.Step.TargetX}, {mr.Step.TargetY})", font, Brushes.Yellow, to.X + 6, to.Y - 6);
+                        curFrom = to;
                     }
                 }
             }
@@ -5763,6 +5898,19 @@ namespace Dragon_Radar
                         >= 1 and <= 6 => $"Script charIdx {entity.TypeId} = party roster slot {entity.TypeId} (dynamic -- depends on current save state, not a fixed sprite). Same value used by WalkToPosition/FlyToPosition.",
                         _ => $"Script charIdx {entity.TypeId} -- same value used by WalkToPosition/FlyToPosition/etc in Legacy scripts to command this NPC. Only resolves if this NPC is actually spawned on the map the script runs on."
                     });
+                    {
+                        var charMoves = FindMapMovesForChar(entity.TypeId);
+                        if (charMoves.Count > 0)
+                        {
+                            lines.Add("");
+                            lines.Add("Cutscene moves targeting this character on this map:");
+                            foreach (var mr in charMoves)
+                            {
+                                string verb = mr.Step.Instant ? "Teleport" : mr.Step.Fly ? "FlyToPosition" : "WalkToPosition";
+                                lines.Add($"  • {mr.SourceLabel}: {verb} -> ({mr.Step.TargetX}, {mr.Step.TargetY})");
+                            }
+                        }
+                    }
                     break;
                 case EntityKind.SpawnScript:
                     lines.Add("Spawn script entity.");
@@ -5776,7 +5924,8 @@ namespace Dragon_Radar
 
             propertiesLabel.Text = string.Join("\r\n", lines);
             if (_previewScriptButton != null && !_previewRunning)
-                _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled;
+                _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled
+                    || (entity.Kind is EntityKind.Character or EntityKind.Enemy && FindMapMovesForChar(entity.TypeId).Count > 0);
         }
 
         private void toolStrip_OpenROM_Click(object sender, EventArgs e)
