@@ -2315,7 +2315,7 @@ namespace Dragon_Radar
                     if (ins.Opcode == 0x02 && ins.StepIndex is 35 or 36 or 38 or 39 && pushed.Count >= 5)
                     {
                         var a = pushed.Skip(pushed.Count - 5).ToArray();
-                        var item = (ins.StepIndex, (int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]);
+                        var item = ((int)ins.StepIndex.Value, (int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]);
                         if (!results.Contains(item)) results.Add(item);
                     }
                     pushed.Clear();
