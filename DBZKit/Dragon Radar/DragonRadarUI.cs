@@ -2385,18 +2385,45 @@ namespace Dragon_Radar
                 if (_rom == null || tblAddr <= 0 || tblAddr >= _rom.Length || !seenMode5Tables.Add(tblAddr)) return;
                 try
                 {
-                    if (DrGero.Quests.DialogTableReader.Read(_rom, tblAddr, out _) is not { } tbl) return;
-                    for (int si = 0; si < tbl.Count; si++)
+                    if (DrGero.Quests.DialogTableReader.Read(_rom, tblAddr, out _) is { } tbl)
                     {
-                        var slot = tbl[si];
-                        if (slot.RawEntry != null && slot.JumpTarget > 0 && slot.EntryOffset > 0)
+                        for (int si = 0; si < tbl.Count; si++)
                         {
-                            _mode5JumpsCache.Add(new Mode5JumpEntry(
-                                srcMap,
-                                slot.JumpTarget,
-                                slot.EntryOffset + 4,
-                                $"{prefix} (step {si}) -> 0x{0x08000000 | slot.JumpTarget:X8}"));
-                            ScanMode5(srcMap, slot.JumpTarget, $"{prefix} -> 0x{0x08000000 | slot.JumpTarget:X8}");
+                            var slot = tbl[si];
+                            if (slot.RawEntry != null && slot.JumpTarget > 0 && slot.EntryOffset > 0)
+                            {
+                                _mode5JumpsCache.Add(new Mode5JumpEntry(
+                                    srcMap,
+                                    slot.JumpTarget,
+                                    slot.EntryOffset + 4,
+                                    $"{prefix} (step {si}) -> 0x{0x08000000 | slot.JumpTarget:X8}"));
+                                ScanMode5(srcMap, slot.JumpTarget, $"{prefix} -> 0x{0x08000000 | slot.JumpTarget:X8}");
+                            }
+                        }
+                        return;
+                    }
+                    // Fallback: scan raw 4-byte entry pointers up to END so a single unreadable step doesn't hide Mode 5 jumps.
+                    byte[] raw = _rom.RawBytes;
+                    for (int si = 0; si < 256 && tblAddr + si * 4 + 4 <= raw.Length; si++)
+                    {
+                        uint v = BitConverter.ToUInt32(raw, tblAddr + si * 4);
+                        int entry = (int)(v & 0x00FFFFFF);
+                        if ((v >> 24) != 0x08 || entry + 8 > raw.Length) break;
+                        byte mode = raw[entry + 2];
+                        if (mode > 5) break;
+                        if (mode == 5)
+                        {
+                            uint tgtPtr = BitConverter.ToUInt32(raw, entry + 4);
+                            int tgt = (tgtPtr >> 24) == 0x08 ? (int)(tgtPtr & 0x00FFFFFF) : 0;
+                            if (tgt > 0)
+                            {
+                                _mode5JumpsCache.Add(new Mode5JumpEntry(
+                                    srcMap,
+                                    tgt,
+                                    entry + 4,
+                                    $"{prefix} (step {si}) -> 0x{0x08000000 | tgt:X8}"));
+                                ScanMode5(srcMap, tgt, $"{prefix} -> 0x{0x08000000 | tgt:X8}");
+                            }
                         }
                     }
                 }
