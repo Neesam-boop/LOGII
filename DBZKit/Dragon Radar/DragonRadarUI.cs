@@ -2794,6 +2794,68 @@ namespace Dragon_Radar
 
         private sealed record CharMoveRef(string SourceLabel, PreviewMoveStep Step, Entity? SourceEntity);
 
+        private void CollectDialogScripts(int addr, List<byte[]> scripts, HashSet<int> visited)
+        {
+            if (_rom == null || addr <= 0 || addr + 4 > _rom.Length || !visited.Add(addr)) return;
+            int reach = DrGero.Quests.DialogBranches.ReachableSlotCount(_rom, addr);
+            if (reach <= 0)
+            {
+                if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
+                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                else
+                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+                return;
+            }
+
+            int extent = 0;
+            for (int n = 1; n <= 512 && addr + n * 4 <= _rom.Length; n++)
+            {
+                uint p = BitConverter.ToUInt32(_rom.ReadBytesAt(addr + (n - 1) * 4, 4), 0);
+                if (p == 0) { if (n >= reach) break; continue; }
+                if (p < 0x08000000 || (p & 0x01FFFFFF) + 4 > (uint)_rom.Length)
+                {
+                    if (n - 1 > extent && n - 1 >= reach) break;
+                    continue;
+                }
+                int entry = (int)(p & 0x01FFFFFF);
+                byte[] hdr = _rom.ReadBytesAt(entry, Math.Min(8, _rom.Length - entry));
+                if (hdr.Length < 3) break;
+                byte mode = hdr[2];
+                if (mode > 5)
+                {
+                    if (n - 1 > extent && n - 1 >= reach) break;
+                    continue;
+                }
+                extent = Math.Max(extent, BitConverter.ToUInt16(hdr, 0));
+                switch (mode)
+                {
+                    case 0 when entry + 3 < _rom.Length:
+                        scripts.Add(_rom.ReadBytesAt(entry + 3, Math.Min(1024, _rom.Length - (entry + 3))));
+                        break;
+                    case 3 when entry + 8 < _rom.Length:
+                        scripts.Add(_rom.ReadBytesAt(entry + 8, Math.Min(1024, _rom.Length - (entry + 8))));
+                        break;
+                    case 4 when hdr.Length >= 8:
+                        {
+                            uint sp = BitConverter.ToUInt32(hdr, 4);
+                            if (sp >= 0x08000000 && (sp & 0x01FFFFFF) < (uint)_rom.Length)
+                            {
+                                int sOff = (int)(sp & 0x01FFFFFF);
+                                scripts.Add(_rom.ReadBytesAt(sOff, Math.Min(1024, _rom.Length - sOff)));
+                            }
+                            break;
+                        }
+                    case 5 when hdr.Length >= 8:
+                        {
+                            uint jp = BitConverter.ToUInt32(hdr, 4);
+                            if (jp >= 0x08000000 && (jp & 0x01FFFFFF) < (uint)_rom.Length)
+                                CollectDialogScripts((int)(jp & 0x01FFFFFF), scripts, visited);
+                            break;
+                        }
+                }
+            }
+        }
+
         private List<PreviewStep> ExtractPreviewStepsFromAddress(int addr, bool isDialog)
         {
             var steps = new List<PreviewStep>();
@@ -2803,10 +2865,8 @@ namespace Dragon_Radar
             {
                 if (!isDialog)
                     scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
-                else if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
-                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
                 else
-                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+                    CollectDialogScripts(addr, scripts, new HashSet<int>());
             }
             catch { return steps; }
 
@@ -2869,26 +2929,8 @@ namespace Dragon_Radar
 
             foreach (var ent in _currentEntities)
             {
-                if (ent.Kind == EntityKind.Trigger)
-                {
-                    int rec = TriggerRecordAddress(ent);
-                    if (rec <= 0 || ResolveTriggerScriptPayload(ent) is not { } payload) continue;
-                    _rom.PushPosition(rec);
-                    uint handler = (uint)_rom.ReadInt();
-                    _rom.PopPosition();
-                    bool isDialog = handler != TriggerScriptHandler;
-                    ScanSteps($"Trigger ({ent.X},{ent.Y})", ExtractPreviewStepsFromAddress(payload.ScriptAddress, isDialog), ent);
-                }
-                else if (ent.Kind is EntityKind.Enemy or EntityKind.Character && ent.SourceAddress > 0)
-                {
-                    int actionObj = EnemyRecords.ActionObject(_rom, ent.SourceAddress);
-                    if (actionObj <= 0 || actionObj + 8 > _rom.Length) continue;
-                    int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
-                    if (func is not (EnemyRecords.RunScriptFunc or EnemyRecords.RunDialogFunc)) continue;
-                    uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
-                    if (ptr is < 0x08000000 or >= 0x0A000000) continue;
-                    ScanSteps($"{ent.Kind} ({ent.X},{ent.Y})", ExtractPreviewStepsFromAddress((int)(ptr & 0x01FFFFFF), func == EnemyRecords.RunDialogFunc), ent);
-                }
+                if (ent.Kind is EntityKind.Trigger or EntityKind.Character or EntityKind.Enemy or EntityKind.Item or EntityKind.Object)
+                    ScanSteps($"{ent.Kind} ({ent.X},{ent.Y})", ExtractPreviewSteps(ent), ent);
             }
 
             foreach (var (ptr, label) in new[] {
@@ -2906,7 +2948,6 @@ namespace Dragon_Radar
         {
             var steps = new List<PreviewStep>();
             if (_rom == null) return steps;
-            var scripts = new List<byte[]>();
 
             if (entity.Kind == EntityKind.Trigger)
             {
@@ -2920,72 +2961,37 @@ namespace Dragon_Radar
                 _rom.PushPosition(rec);
                 uint handler = (uint)_rom.ReadInt();
                 _rom.PopPosition();
-                int addr = payload.ScriptAddress;
-                if (handler == TriggerScriptHandler)
-                    scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
-                else if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
-                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
-                else
-                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+                return ExtractPreviewStepsFromAddress(payload.ScriptAddress, handler != TriggerScriptHandler);
             }
-            else if (entity.Kind is EntityKind.Enemy or EntityKind.Character && entity.SourceAddress > 0)
+            if (entity.Kind == EntityKind.Character && IsTalkableNpc(entity) && entity.SourceAddress > 0)
+            {
+                _rom.PushPosition(entity.SourceAddress + 0xC);
+                int dlgAddr = _rom.ReadPointer();
+                _rom.PopPosition();
+                if (dlgAddr > 0)
+                    return ExtractPreviewStepsFromAddress(dlgAddr, true);
+            }
+            if (entity.Kind is EntityKind.Enemy or EntityKind.Character && entity.SourceAddress > 0)
             {
                 int actionObj = EnemyRecords.ActionObject(_rom, entity.SourceAddress);
                 if (actionObj <= 0 || actionObj + 8 > _rom.Length) return steps;
                 int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
+                if (func is not (EnemyRecords.RunScriptFunc or EnemyRecords.RunDialogFunc)) return steps;
                 uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
                 if (ptr is < 0x08000000 or >= 0x0A000000) return steps;
-                int addr = (int)(ptr & 0x01FFFFFF);
-                if (func == EnemyRecords.RunScriptFunc)
-                    scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
-                else if (func == EnemyRecords.RunDialogFunc)
-                {
-                    if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
-                        scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
-                    else
-                        scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
-                }
+                return ExtractPreviewStepsFromAddress((int)(ptr & 0x01FFFFFF), func == EnemyRecords.RunDialogFunc);
             }
-
-            foreach (var bytes in scripts)
+            if (entity.Kind == EntityKind.Item && entity.SourceAddress > 0)
             {
-                var pushed = new List<long>();
-                foreach (var ins in DrGero.Quests.InstructionDecoder.Decode(bytes))
-                {
-                    if (ins.Opcode is 0x00 or 0x01 or 0x1D) { pushed.AddRange(ins.Args); continue; }
-                    if (ins.Opcode == 0x06 && pushed.Count >= 1) { pushed[^1] = -pushed[^1]; continue; }
-                    if (ins.Opcode is 0x07 or 0x08 or 0x09 && pushed.Count >= 2)
-                    {
-                        long r = pushed[^1], l = pushed[^2];
-                        pushed.RemoveRange(pushed.Count - 2, 2);
-                        pushed.Add(ins.Opcode == 0x07 ? l + r : ins.Opcode == 0x08 ? l - r : l * r);
-                        continue;
-                    }
-                    if (ins.Opcode == 0x02)
-                    {
-                        if (ins.StepIndex is 35 or 36 or 38 or 39 && pushed.Count >= 5)
-                        {
-                            var a = pushed.Skip(pushed.Count - 5).ToArray();
-                            steps.Add(new PreviewWarpStep((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]));
-                        }
-                        else if (ins.StepIndex == 31 && pushed.Count >= 3)
-                        {
-                            var a = pushed.Skip(pushed.Count - 3).ToArray();
-                            steps.Add(new PreviewPanStep((int)a[0], (int)a[1], (int)a[2]));
-                        }
-                        else if (ins.StepIndex == 51 && pushed.Count >= 3)
-                        {
-                            var a = pushed.Skip(pushed.Count - 3).ToArray();
-                            steps.Add(new PreviewSpawnStep((int)a[0], (int)a[1], (int)a[2]));
-                        }
-                        else if (ins.StepIndex is 53 or 54 or 62 && pushed.Count >= 3)
-                        {
-                            var a = pushed.Skip(pushed.Count - 3).ToArray();
-                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: ins.StepIndex == 62, Fly: ins.StepIndex == 54));
-                        }
-                    }
-                    pushed.Clear();
-                }
+                _rom.PushPosition(entity.SourceAddress + 0xC);
+                int addr = _rom.ReadPointer();
+                _rom.PopPosition();
+                if (addr > 0)
+                    return ExtractPreviewStepsFromAddress(addr, DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, addr));
+            }
+            if (entity.Kind == EntityKind.Object && ResolveObjectScriptPayload(entity) is { } objPayload)
+            {
+                return ExtractPreviewStepsFromAddress(objPayload.ScriptAddress, DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, objPayload.ScriptAddress));
             }
             return steps;
         }
@@ -3005,14 +3011,20 @@ namespace Dragon_Radar
         {
             if (_selectedIndex < 0 || _selectedIndex >= _currentEntities.Count) return;
             var entity = _currentEntities[_selectedIndex];
-            var steps = ExtractPreviewSteps(entity);
             _previewCompletedPaths.Clear();
             _previewCharPos.Clear();
 
-            if (steps.Count == 0 && entity.Kind is EntityKind.Character or EntityKind.Enemy)
+            List<PreviewStep> steps;
+            if (entity.Kind is EntityKind.Character or EntityKind.Enemy)
             {
-                foreach (var mr in FindMapMovesForChar(entity.TypeId))
-                    steps.Add(mr.Step);
+                var mapMoves = FindMapMovesForChar(entity.TypeId);
+                steps = mapMoves.Count > 0
+                    ? mapMoves.Select(mr => (PreviewStep)mr.Step).ToList()
+                    : ExtractPreviewSteps(entity);
+            }
+            else
+            {
+                steps = ExtractPreviewSteps(entity);
             }
 
             if (steps.Count == 0)
