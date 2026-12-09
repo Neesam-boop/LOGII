@@ -53,7 +53,10 @@ namespace Dragon_Radar
                 actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
                 actionsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
 
-                foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, duplicateTriggerButton, deleteTriggerButton })
+                _previewScriptButton = new Button { Text = "Preview Script", Height = 28, Enabled = false };
+                _previewScriptButton.Click += (_, _) => ToggleScriptPreview();
+
+                foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, duplicateTriggerButton, _previewScriptButton, deleteTriggerButton })
                 {
                     b.Dock = DockStyle.Fill;
                     b.Height = 28;
@@ -65,8 +68,8 @@ namespace Dragon_Radar
                 actionsGrid.Controls.Add(editDialogueButton, 1, 0);
                 actionsGrid.Controls.Add(_setCheckFlagButton, 0, 1);
                 actionsGrid.Controls.Add(duplicateTriggerButton, 1, 1);
-                actionsGrid.Controls.Add(deleteTriggerButton, 0, 2);
-                actionsGrid.SetColumnSpan(deleteTriggerButton, 2);
+                actionsGrid.Controls.Add(_previewScriptButton, 0, 2);
+                actionsGrid.Controls.Add(deleteTriggerButton, 1, 2);
 
                 actionsBox.Controls.Add(actionsGrid);
                 propHost.Controls.Add(actionsBox);
@@ -1392,6 +1395,7 @@ namespace Dragon_Radar
         private Button _placeGateButton = null!;
         private CheckBox _decorAddItemCheck = null!;
         private Button _setCheckFlagButton = null!;
+        private Button? _previewScriptButton;
         private Label _gateNoteLabel = null!;
         private DecorKind? _placingDecoration;   // the look the next map click places
         private bool _placingGate;
@@ -2531,6 +2535,303 @@ namespace Dragon_Radar
                 mapPictureBox.Invalidate();
             };
             _pickedCoordsMenu.DropDownItems.Add(clear);
+        }
+
+        private abstract record PreviewStep;
+        private sealed record PreviewMoveStep(int CharId, int TargetX, int TargetY, bool Instant, bool Fly) : PreviewStep;
+        private sealed record PreviewSpawnStep(int CharId, int X, int Y) : PreviewStep;
+        private sealed record PreviewWarpStep(int Zone, int Area, int Variation, int X, int Y) : PreviewStep;
+        private sealed record PreviewPanStep(int X, int Y, int Speed) : PreviewStep;
+        private sealed record PreviewPathSegment(int CharId, PointF From, PointF To, bool Fly);
+
+        private System.Windows.Forms.Timer? _previewTimer;
+        private bool _previewRunning;
+        private List<PreviewStep> _previewSteps = new();
+        private int _previewStepIdx;
+        private float _previewProgress;
+        private PointF _previewStepFrom;
+        private readonly Dictionary<int, PointF> _previewCharPos = new();
+        private readonly List<PreviewPathSegment> _previewCompletedPaths = new();
+
+        private void ToggleScriptPreview()
+        {
+            if (_previewRunning)
+            {
+                StopScriptPreview("Preview stopped.");
+                return;
+            }
+            StartScriptPreview();
+        }
+
+        private void StopScriptPreview(string? status = null)
+        {
+            _previewRunning = false;
+            _previewTimer?.Stop();
+            if (_previewScriptButton != null)
+            {
+                _previewScriptButton.Text = "Preview Script";
+                _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled;
+            }
+            if (status != null) statusLabel.Text = status;
+            mapPictureBox.Invalidate();
+        }
+
+        private List<PreviewStep> ExtractPreviewSteps(Entity entity)
+        {
+            var steps = new List<PreviewStep>();
+            if (_rom == null) return steps;
+            var scripts = new List<byte[]>();
+
+            if (entity.Kind == EntityKind.Trigger)
+            {
+                if (ReadDoorWarp(entity) is { } door)
+                {
+                    steps.Add(new PreviewWarpStep(door.Zone, door.Area, door.Variation, door.X, door.Y));
+                    return steps;
+                }
+                int rec = TriggerRecordAddress(entity);
+                if (rec <= 0 || ResolveTriggerScriptPayload(entity) is not { } payload) return steps;
+                _rom.PushPosition(rec);
+                uint handler = (uint)_rom.ReadInt();
+                _rom.PopPosition();
+                int addr = payload.ScriptAddress;
+                if (handler == TriggerScriptHandler)
+                    scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
+                else if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
+                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                else
+                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+            }
+            else if (entity.Kind is EntityKind.Enemy or EntityKind.Character && entity.SourceAddress > 0)
+            {
+                int actionObj = EnemyRecords.ActionObject(_rom, entity.SourceAddress);
+                if (actionObj <= 0 || actionObj + 8 > _rom.Length) return steps;
+                int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
+                uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
+                if (ptr is < 0x08000000 or >= 0x0A000000) return steps;
+                int addr = (int)(ptr & 0x01FFFFFF);
+                if (func == EnemyRecords.RunScriptFunc)
+                    scripts.Add(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
+                else if (func == EnemyRecords.RunDialogFunc)
+                {
+                    if (DrGero.Quests.DialogTableReader.Read(_rom, addr, out _) is { } table)
+                        scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                    else
+                        scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, addr).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+                }
+            }
+
+            foreach (var bytes in scripts)
+            {
+                var pushed = new List<long>();
+                foreach (var ins in DrGero.Quests.InstructionDecoder.Decode(bytes))
+                {
+                    if (ins.Opcode is 0x00 or 0x01 or 0x1D) { pushed.AddRange(ins.Args); continue; }
+                    if (ins.Opcode == 0x06 && pushed.Count >= 1) { pushed[^1] = -pushed[^1]; continue; }
+                    if (ins.Opcode is 0x07 or 0x08 or 0x09 && pushed.Count >= 2)
+                    {
+                        long r = pushed[^1], l = pushed[^2];
+                        pushed.RemoveRange(pushed.Count - 2, 2);
+                        pushed.Add(ins.Opcode == 0x07 ? l + r : ins.Opcode == 0x08 ? l - r : l * r);
+                        continue;
+                    }
+                    if (ins.Opcode == 0x02)
+                    {
+                        if (ins.StepIndex is 35 or 36 or 38 or 39 && pushed.Count >= 5)
+                        {
+                            var a = pushed.Skip(pushed.Count - 5).ToArray();
+                            steps.Add(new PreviewWarpStep((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]));
+                        }
+                        else if (ins.StepIndex == 31 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewPanStep((int)a[0], (int)a[1], (int)a[2]));
+                        }
+                        else if (ins.StepIndex == 51 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewSpawnStep((int)a[0], (int)a[1], (int)a[2]));
+                        }
+                        else if (ins.StepIndex is 53 or 54 or 62 && pushed.Count >= 3)
+                        {
+                            var a = pushed.Skip(pushed.Count - 3).ToArray();
+                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: ins.StepIndex == 62, Fly: ins.StepIndex == 54));
+                        }
+                    }
+                    pushed.Clear();
+                }
+            }
+            return steps;
+        }
+
+        private PointF InitialCharPosForPreview(int charId, Entity triggerOrSource)
+        {
+            if (_previewCharPos.TryGetValue(charId, out var existing)) return existing;
+            foreach (var ent in _currentEntities)
+            {
+                if (ent.Kind is EntityKind.Character or EntityKind.Enemy && ent.TypeId == charId)
+                    return new PointF(ent.X, ent.Y);
+            }
+            return new PointF(triggerOrSource.X + triggerOrSource.Width / 2f, triggerOrSource.Y + triggerOrSource.Height / 2f);
+        }
+
+        private void StartScriptPreview()
+        {
+            if (_selectedIndex < 0 || _selectedIndex >= _currentEntities.Count) return;
+            var entity = _currentEntities[_selectedIndex];
+            var steps = ExtractPreviewSteps(entity);
+            _previewCompletedPaths.Clear();
+            _previewCharPos.Clear();
+
+            if (steps.Count == 0)
+            {
+                statusLabel.Text = "No WalkToPosition / FlyToPosition / WarpToMap / PanCamera steps found in this script.";
+                mapPictureBox.Invalidate();
+                return;
+            }
+
+            foreach (var st in steps)
+            {
+                if (st is PreviewMoveStep mv && !_previewCharPos.ContainsKey(mv.CharId))
+                    _previewCharPos[mv.CharId] = InitialCharPosForPreview(mv.CharId, entity);
+            }
+
+            _previewSteps = steps;
+            _previewStepIdx = 0;
+            _previewProgress = 0f;
+            _previewRunning = true;
+            if (_previewScriptButton != null) _previewScriptButton.Text = "Stop Preview";
+
+            _previewTimer ??= new System.Windows.Forms.Timer { Interval = 33 };
+            _previewTimer.Tick -= PreviewTimer_Tick;
+            _previewTimer.Tick += PreviewTimer_Tick;
+            BeginCurrentPreviewStep();
+            _previewTimer.Start();
+        }
+
+        private void BeginCurrentPreviewStep()
+        {
+            while (_previewRunning && _previewStepIdx < _previewSteps.Count)
+            {
+                var step = _previewSteps[_previewStepIdx];
+                if (step is PreviewSpawnStep sp)
+                {
+                    _previewCharPos[sp.CharId] = new PointF(sp.X, sp.Y);
+                    _previewStepIdx++;
+                    continue;
+                }
+                if (step is PreviewPanStep pan)
+                {
+                    CenterMapOn(pan.X, pan.Y);
+                    statusLabel.Text = $"Preview: PanCameraToPosition({pan.X}, {pan.Y})";
+                    _previewStepIdx++;
+                    continue;
+                }
+                if (step is PreviewWarpStep warp)
+                {
+                    statusLabel.Text = $"Preview: Warping to Z{warp.Zone} A{warp.Area} ({warp.X}, {warp.Y})...";
+                    _previewCompletedPaths.Clear();
+                    _previewCharPos.Clear();
+                    _previewCharPos[0] = new PointF(warp.X, warp.Y);
+                    GoToWarp(new WarpTarget(warp.Zone, warp.Area, warp.Variation, warp.X, warp.Y));
+                    _previewStepIdx++;
+                    continue;
+                }
+                if (step is PreviewMoveStep mv)
+                {
+                    if (!_previewCharPos.TryGetValue(mv.CharId, out var from))
+                        from = new PointF(mv.TargetX, mv.TargetY);
+                    _previewStepFrom = from;
+                    if (mv.Instant)
+                    {
+                        _previewCompletedPaths.Add(new PreviewPathSegment(mv.CharId, from, new PointF(mv.TargetX, mv.TargetY), false));
+                        _previewCharPos[mv.CharId] = new PointF(mv.TargetX, mv.TargetY);
+                        statusLabel.Text = $"Preview: Char #{mv.CharId} teleported to ({mv.TargetX}, {mv.TargetY})";
+                        _previewStepIdx++;
+                        continue;
+                    }
+                    _previewProgress = 0f;
+                    CenterMapOn((int)from.X, (int)from.Y);
+                    statusLabel.Text = $"Preview: Char #{mv.CharId} {(mv.Fly ? "flying" : "walking")} ({from.X:0},{from.Y:0}) -> ({mv.TargetX}, {mv.TargetY})";
+                    mapPictureBox.Invalidate();
+                    return;
+                }
+                _previewStepIdx++;
+            }
+
+            if (_previewStepIdx >= _previewSteps.Count)
+                StopScriptPreview("Preview finished.");
+        }
+
+        private void PreviewTimer_Tick(object? sender, EventArgs e)
+        {
+            if (!_previewRunning || _previewStepIdx >= _previewSteps.Count)
+            {
+                StopScriptPreview();
+                return;
+            }
+            if (_previewSteps[_previewStepIdx] is not PreviewMoveStep mv)
+            {
+                BeginCurrentPreviewStep();
+                return;
+            }
+
+            float dx = mv.TargetX - _previewStepFrom.X;
+            float dy = mv.TargetY - _previewStepFrom.Y;
+            float dist = MathF.Sqrt(dx * dx + dy * dy);
+            float speedPxPerTick = mv.Fly ? 5.0f : 2.5f;
+            float stepFrac = dist < 1f ? 1f : Math.Min(0.15f, speedPxPerTick / dist);
+            _previewProgress = Math.Min(1f, _previewProgress + stepFrac);
+
+            float cx = _previewStepFrom.X + dx * _previewProgress;
+            float cy = _previewStepFrom.Y + dy * _previewProgress;
+            _previewCharPos[mv.CharId] = new PointF(cx, cy);
+            mapPictureBox.Invalidate();
+
+            if (_previewProgress >= 1f)
+            {
+                _previewCompletedPaths.Add(new PreviewPathSegment(mv.CharId, _previewStepFrom, new PointF(mv.TargetX, mv.TargetY), mv.Fly));
+                _previewStepIdx++;
+                BeginCurrentPreviewStep();
+            }
+        }
+
+        private void DrawScriptPreviewOverlay(Graphics g)
+        {
+            foreach (var seg in _previewCompletedPaths)
+            {
+                using var pen = new Pen(seg.Fly ? Color.Cyan : Color.Lime, 2f) { DashStyle = DashStyle.Dash };
+                g.DrawLine(pen, seg.From, seg.To);
+                g.FillEllipse(Brushes.Yellow, seg.To.X - 3, seg.To.Y - 3, 6, 6);
+            }
+
+            if (_previewRunning && _previewStepIdx < _previewSteps.Count && _previewSteps[_previewStepIdx] is PreviewMoveStep mv)
+            {
+                using var pen = new Pen(mv.Fly ? Color.Cyan : Color.Lime, 2f) { DashStyle = DashStyle.Dash };
+                var to = new PointF(mv.TargetX, mv.TargetY);
+                g.DrawLine(pen, _previewStepFrom, to);
+                g.DrawEllipse(Pens.Yellow, to.X - 5, to.Y - 5, 10, 10);
+                using var font = new Font("Consolas", 7f, FontStyle.Bold);
+                g.DrawString($"({mv.TargetX}, {mv.TargetY})", font, Brushes.Yellow, to.X + 6, to.Y - 6);
+            }
+
+            foreach (var kvp in _previewCharPos)
+            {
+                int charId = kvp.Key;
+                var pos = kvp.Value;
+                Bitmap? icon = (_rom != null && _game != null) ? CharacterIconReader.GetIcon(_rom, _game.Config, charId) : null;
+                if (icon != null)
+                {
+                    g.DrawImage(icon, pos.X - icon.Width / 2f, pos.Y - icon.Height / 2f, icon.Width, icon.Height);
+                }
+                else
+                {
+                    g.FillEllipse(Brushes.OrangeRed, pos.X - 6, pos.Y - 6, 12, 12);
+                    g.DrawEllipse(Pens.White, pos.X - 6, pos.Y - 6, 12, 12);
+                }
+                using var tagFont = new Font("Consolas", 7f, FontStyle.Bold);
+                g.DrawString($"#{charId}", tagFont, Brushes.White, pos.X + 7, pos.Y - 7);
+            }
         }
 
         // ---- zoom: mouse wheel over the map. Everything else stays in map pixels; only drawing,
@@ -3882,6 +4183,11 @@ namespace Dragon_Radar
                 }
             }
 
+            if (_previewRunning || _previewCompletedPaths.Count > 0)
+            {
+                DrawScriptPreviewOverlay(g);
+            }
+
             if (!inGame && _pickedMapPoint is Point picked)
             {
                 using var outerPen = new Pen(Color.Black, 3);
@@ -5165,6 +5471,7 @@ namespace Dragon_Radar
             editScriptButton.Enabled = false;
             editScriptButton.Text = "Edit Script...";
             editDialogueButton.Enabled = false;
+            if (_previewScriptButton != null && !_previewRunning) _previewScriptButton.Enabled = false;
             if (_setCheckFlagButton != null) { _setCheckFlagButton.Enabled = false; _setCheckFlagButton.Visible = false; }
             duplicateTriggerButton.Enabled = false;
             deleteTriggerButton.Enabled = false;
@@ -5468,6 +5775,8 @@ namespace Dragon_Radar
                 lines.Add($"Position write-back address: 0x{entity.PositionAddress:X}");
 
             propertiesLabel.Text = string.Join("\r\n", lines);
+            if (_previewScriptButton != null && !_previewRunning)
+                _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled;
         }
 
         private void toolStrip_OpenROM_Click(object sender, EventArgs e)
