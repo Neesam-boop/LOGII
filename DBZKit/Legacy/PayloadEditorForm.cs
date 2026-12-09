@@ -68,6 +68,8 @@ namespace Legacy
         private readonly TextBox _argScriptBox = new() { Dock = DockStyle.Fill, Font = new Font("Consolas", 9f) };
         private readonly Panel _jumpPanel = new() { Dock = DockStyle.Fill, Visible = false, Padding = new Padding(16) };
         private readonly TextBox _jumpTargetBox = new() { Width = 140, Font = new Font("Consolas", 10f) };
+        private readonly Button _openJumpTargetBtn = new() { Text = "Open Target Table...", AutoSize = true, Height = 26 };
+        private readonly Action<int, Action<int>>? _openJumpTarget;
         private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) };
 
         // Live preview of the selected message: portrait, box position and width (see DialogPreview).
@@ -95,9 +97,11 @@ namespace Legacy
         private readonly NumericUpDown _jumpTo = new() { Minimum = 0, Maximum = 511, Width = 60, Location = new Point(300, 5), Enabled = false };
 
         public PayloadEditorForm(string title, List<Step> steps, bool rawScript, string? warning,
-            Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null, int layoutOffset = 0)
+            Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null, int layoutOffset = 0,
+            Action<int, Action<int>>? openJumpTarget = null)
         {
             _romForPreview = romForPreview;
+            _openJumpTarget = openJumpTarget;
             _layoutOffset = layoutOffset;
             _steps = steps;
             _rawScript = rawScript;
@@ -225,8 +229,29 @@ namespace Legacy
                     RefreshListLabelsQuiet();
                 }
             };
+            _openJumpTargetBtn.Location = new Point(164, 44);
+            _openJumpTargetBtn.Visible = _openJumpTarget != null;
+            _openJumpTargetBtn.Click += (_, _) =>
+            {
+                if (_openJumpTarget == null || _shown == null || _shown.RawEntry == null) return;
+                string raw = _jumpTargetBox.Text.Trim();
+                if (raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) raw = raw[2..];
+                if (!uint.TryParse(raw, System.Globalization.NumberStyles.HexNumber, null, out uint addr)) return;
+                int targetOffset = (int)(addr & 0x00FFFFFFu);
+                if (targetOffset <= 0) return;
+                var activeStep = _shown;
+                _openJumpTarget(targetOffset, newOffset =>
+                {
+                    uint romPtr = 0x08000000u | (uint)(newOffset & 0x00FFFFFF);
+                    activeStep.JumpTarget = newOffset & 0x00FFFFFF;
+                    if (activeStep.RawEntry != null) BitConverter.GetBytes(romPtr).CopyTo(activeStep.RawEntry, 4);
+                    if (_shown == activeStep) _jumpTargetBox.Text = $"0x{romPtr:X8}";
+                    RefreshListLabelsQuiet();
+                });
+            };
             _jumpPanel.Controls.Add(jumpLbl);
             _jumpPanel.Controls.Add(_jumpTargetBox);
+            _jumpPanel.Controls.Add(_openJumpTargetBtn);
 
             _messagePanel.Controls.Add(_message);
             _messagePanel.Controls.Add(_argPanel);

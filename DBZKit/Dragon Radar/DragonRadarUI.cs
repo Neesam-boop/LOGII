@@ -2184,6 +2184,7 @@ namespace Dragon_Radar
         private const int EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
+        private readonly ToolStripDropDownButton _outgoingWarpsButton = new("Outgoing (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Doors, map edges, and scripts on this map that warp or load into another map" };
         private readonly ToolStripButton _pickCoordsButton = new("Pick X/Y") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click anywhere on the map to mark an X, Y location and copy it for scripts" };
         private readonly ToolStripDropDownButton _pickedCoordsMenu = new("Point: (none)") { DisplayStyle = ToolStripItemDisplayStyle.Text, Enabled = false, ToolTipText = "Copy the picked X, Y or a WarpToMap / WalkToPosition script line" };
         private readonly ToolStripLabel _cursorCoordsLabel = new("X: -, Y: -") { Margin = new Padding(6, 0, 4, 0) };
@@ -2212,15 +2213,16 @@ namespace Dragon_Radar
             viewportToolStrip.Items.Insert(addTrigIdx + 3, _addScouterLogButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 4, _mapScriptsButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 5, _incomingWarpsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 6, _outgoingWarpsButton);
             _pickCoordsButton.CheckedChanged += (_, _) =>
             {
                 if (_pickCoordsButton.Checked)
                     statusLabel.Text = "Pick X/Y active: click anywhere on the map to mark X, Y.";
                 UpdateResizeCursor(Point.Empty);
             };
-            viewportToolStrip.Items.Insert(addTrigIdx + 6, _pickCoordsButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 7, _pickedCoordsMenu);
-            viewportToolStrip.Items.Insert(addTrigIdx + 8, _cursorCoordsLabel);
+            viewportToolStrip.Items.Insert(addTrigIdx + 7, _pickCoordsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 8, _pickedCoordsMenu);
+            viewportToolStrip.Items.Insert(addTrigIdx + 9, _cursorCoordsLabel);
             _inGameViewButton.CheckedChanged += (_, _) =>
             {
                 mapPictureBox.Invalidate();
@@ -2229,12 +2231,12 @@ namespace Dragon_Radar
             _zoomOutButton.Click += (_, _) => StepZoom(-1);
             _zoomResetButton.Click += (_, _) => SetZoom(1f);
             _zoomInButton.Click += (_, _) => StepZoom(1);
-            viewportToolStrip.Items.Insert(addTrigIdx + 9, new ToolStripSeparator());
-            viewportToolStrip.Items.Insert(addTrigIdx + 10, _inGameViewButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 11, new ToolStripSeparator());
-            viewportToolStrip.Items.Insert(addTrigIdx + 12, _zoomOutButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomResetButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomInButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 10, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 11, _inGameViewButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 12, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomOutButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomResetButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 15, _zoomInButton);
             UpdateMapScriptsMenu();
         }
 
@@ -2276,7 +2278,19 @@ namespace Dragon_Radar
 
         private ROM? _incomingCacheRom;
         private bool _incomingCacheDirty;
+        private sealed record OutgoingWarpTarget(
+            int TargetZone,
+            int TargetArea,
+            int TargetVariation,
+            int TargetX,
+            int TargetY,
+            Entity? SourceEntity,
+            string Label,
+            int ScriptFieldAddress = 0,
+            string ScriptTitle = "");
+
         private Dictionary<(int Zone, int Area), List<IncomingWarpSource>> _incomingCache = new();
+        private Dictionary<(int Zone, int Area), List<OutgoingWarpTarget>> _outgoingCache = new();
 
         private static string MapWarpOpcodeName(int stepIndex) => stepIndex switch
         {
@@ -2332,6 +2346,7 @@ namespace Dragon_Radar
         private void RebuildIncomingWarpsCache()
         {
             _incomingCache = new();
+            _outgoingCache = new();
             _incomingCacheRom = _rom;
             _incomingCacheDirty = _dirty;
             if (_rom == null || _game == null) return;
@@ -2341,6 +2356,13 @@ namespace Dragon_Radar
                 if (!_incomingCache.TryGetValue((tz, ta), out var list))
                     _incomingCache[(tz, ta)] = list = [];
                 list.Add(src);
+            }
+
+            void AddOut(int sz, int sa, OutgoingWarpTarget dst)
+            {
+                if (!_outgoingCache.TryGetValue((sz, sa), out var list))
+                    _outgoingCache[(sz, sa)] = list = [];
+                list.Add(dst);
             }
 
             int mapTableBase = _game.Config.MapEntriesOffset;
@@ -2358,6 +2380,9 @@ namespace Dragon_Radar
                         string kind = door.Edge ? "Map edge" : "Door / warp";
                         Add(door.Zone, door.Area, new IncomingWarpSource(
                             m, ent, $"{kind} from {mapTag} -> ({door.X}, {door.Y})"));
+                        AddOut(m.Zone, m.Area, new OutgoingWarpTarget(
+                            door.Zone, door.Area, door.Variation, door.X, door.Y, ent,
+                            $"{kind} -> Z{door.Zone} A{door.Area} ({door.X}, {door.Y})"));
                         continue;
                     }
                     int rec = TriggerRecordAddress(ent);
@@ -2372,6 +2397,10 @@ namespace Dragon_Radar
                         int fieldAddr = isDialog ? 0 : rec + 0x10;
                         Add(w.Zone, w.Area, new IncomingWarpSource(
                             m, ent, $"{mapTag} Trigger: {op} -> ({w.X}, {w.Y})",
+                            fieldAddr, $"{mapTag} trigger script"));
+                        AddOut(m.Zone, m.Area, new OutgoingWarpTarget(
+                            w.Zone, w.Area, w.Variation, w.X, w.Y, ent,
+                            $"Trigger: {op} -> Z{w.Zone} A{w.Area} ({w.X}, {w.Y})",
                             fieldAddr, $"{mapTag} trigger script"));
                     }
                 }
@@ -2388,6 +2417,10 @@ namespace Dragon_Radar
                         string op = MapWarpOpcodeName(w.StepIndex);
                         Add(w.Zone, w.Area, new IncomingWarpSource(
                             m, null, $"{mapTag} {label}: {op} -> ({w.X}, {w.Y})",
+                            entryAddr + off, $"{mapTag} {label}"));
+                        AddOut(m.Zone, m.Area, new OutgoingWarpTarget(
+                            w.Zone, w.Area, w.Variation, w.X, w.Y, null,
+                            $"{label}: {op} -> Z{w.Zone} A{w.Area} ({w.X}, {w.Y})",
                             entryAddr + off, $"{mapTag} {label}"));
                     }
                 }
@@ -2411,6 +2444,10 @@ namespace Dragon_Radar
                         Add(w.Zone, w.Area, new IncomingWarpSource(
                             m, ent, $"{mapTag} {ent.Kind}: {op} -> ({w.X}, {w.Y})",
                             fieldAddr, $"{mapTag} {ent.Kind} script"));
+                        AddOut(m.Zone, m.Area, new OutgoingWarpTarget(
+                            w.Zone, w.Area, w.Variation, w.X, w.Y, ent,
+                            $"{ent.Kind}: {op} -> Z{w.Zone} A{w.Area} ({w.X}, {w.Y})",
+                            fieldAddr, $"{mapTag} {ent.Kind} script"));
                     }
                 }
             }
@@ -2421,9 +2458,12 @@ namespace Dragon_Radar
             bool open = _rom != null && _currentEntry != null && _game != null;
             _incomingWarpsButton.Enabled = open;
             _incomingWarpsButton.DropDownItems.Clear();
+            _outgoingWarpsButton.Enabled = open;
+            _outgoingWarpsButton.DropDownItems.Clear();
             if (!open)
             {
                 _incomingWarpsButton.Text = "Incoming (0)";
+                _outgoingWarpsButton.Text = "Outgoing (0)";
                 return;
             }
             if (_incomingCacheRom != _rom || _incomingCacheDirty != _dirty)
@@ -2437,28 +2477,98 @@ namespace Dragon_Radar
             if (list.Count == 0)
             {
                 _incomingWarpsButton.DropDownItems.Add(new ToolStripMenuItem("No scripts or warps point to this map.") { Enabled = false });
-                return;
+            }
+            else
+            {
+                foreach (var src in list)
+                {
+                    var item = new ToolStripMenuItem(src.Label);
+                    if (src.ScriptFieldAddress > 0)
+                    {
+                        var goItem = new ToolStripMenuItem("Go to source map");
+                        goItem.Click += (_, _) => GoToIncomingSource(src);
+                        var editItem = new ToolStripMenuItem("Open source script in Legacy...");
+                        editItem.Click += async (_, _) =>
+                            await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{src.ScriptFieldAddress:X} --title=\"{src.ScriptTitle}\"");
+                        item.DropDownItems.Add(goItem);
+                        item.DropDownItems.Add(editItem);
+                    }
+                    else
+                    {
+                        item.Click += (_, _) => GoToIncomingSource(src);
+                    }
+                    _incomingWarpsButton.DropDownItems.Add(item);
+                }
             }
 
-            foreach (var src in list)
+            _outgoingCache.TryGetValue(key, out var outList);
+            outList ??= [];
+            _outgoingWarpsButton.Text = $"Outgoing ({outList.Count})";
+
+            if (outList.Count == 0)
             {
-                var item = new ToolStripMenuItem(src.Label);
-                if (src.ScriptFieldAddress > 0)
-                {
-                    var goItem = new ToolStripMenuItem("Go to source map");
-                    goItem.Click += (_, _) => GoToIncomingSource(src);
-                    var editItem = new ToolStripMenuItem("Open source script in Legacy...");
-                    editItem.Click += async (_, _) =>
-                        await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{src.ScriptFieldAddress:X} --title=\"{src.ScriptTitle}\"");
-                    item.DropDownItems.Add(goItem);
-                    item.DropDownItems.Add(editItem);
-                }
-                else
-                {
-                    item.Click += (_, _) => GoToIncomingSource(src);
-                }
-                _incomingWarpsButton.DropDownItems.Add(item);
+                _outgoingWarpsButton.DropDownItems.Add(new ToolStripMenuItem("No scripts or warps leave this map.") { Enabled = false });
             }
+            else
+            {
+                foreach (var dst in outList)
+                {
+                    var item = new ToolStripMenuItem(dst.Label);
+                    var goItem = new ToolStripMenuItem("Go to destination map");
+                    goItem.Click += (_, _) => GoToOutgoingDestination(dst);
+                    item.DropDownItems.Add(goItem);
+
+                    if (dst.SourceEntity is { } srcEnt)
+                    {
+                        var selItem = new ToolStripMenuItem("Select on this map");
+                        selItem.Click += (_, _) =>
+                        {
+                            for (int i = 0; i < _currentEntities.Count; i++)
+                            {
+                                var e = _currentEntities[i];
+                                if (e.Kind == srcEnt.Kind && e.SourceAddress == srcEnt.SourceAddress)
+                                {
+                                    SelectEntity(i);
+                                    CenterMapOn(e.X, e.Y);
+                                    break;
+                                }
+                            }
+                        };
+                        item.DropDownItems.Add(selItem);
+                    }
+
+                    if (dst.ScriptFieldAddress > 0)
+                    {
+                        var editItem = new ToolStripMenuItem("Open script in Legacy...");
+                        editItem.Click += async (_, _) =>
+                            await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{dst.ScriptFieldAddress:X} --title=\"{dst.ScriptTitle}\"");
+                        item.DropDownItems.Add(editItem);
+                    }
+
+                    _outgoingWarpsButton.DropDownItems.Add(item);
+                }
+            }
+        }
+
+        private void GoToOutgoingDestination(OutgoingWarpTarget dst)
+        {
+            if (_game == null) return;
+            var dest = _game.MapEntries.FirstOrDefault(e => e.Zone == dst.TargetZone && e.Area == dst.TargetArea);
+            var node = dest == null ? null : FindMapNode(mapTreeView.Nodes, dest);
+            if (dest == null || node == null)
+            {
+                statusLabel.Text = $"This warp goes to Z{dst.TargetZone} A{dst.TargetArea}, which isn't a map in this ROM.";
+                return;
+            }
+            _variantEntry = dest;
+            _variantIndex = dst.TargetVariation > 0 ? dst.TargetVariation - 1 : 0;
+            mainViewTabControl.SelectedTab = mapViewerTabPage;
+            if (mapTreeView.SelectedNode == node) mapTreeView_AfterSelect(this, new TreeViewEventArgs(node));
+            else mapTreeView.SelectedNode = node;
+            node.EnsureVisible();
+
+            CenterMapOn(dst.TargetX, dst.TargetY);
+            statusLabel.Text = $"Jumped to Z{dst.TargetZone} A{dst.TargetArea} ({dst.TargetX}, {dst.TargetY}).";
         }
 
         private void GoToIncomingSource(IncomingWarpSource src)

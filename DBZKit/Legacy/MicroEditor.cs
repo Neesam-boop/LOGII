@@ -378,7 +378,73 @@ namespace Legacy
                 }
             }
 
-            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset));
+            void OpenJumpTarget(int targetAddr, Action<int> onTableWritten)
+            {
+                if (targetAddr <= 0 || targetAddr >= rom.Length) return;
+                var subSteps = new List<PayloadEditorForm.Step>();
+                string? subWarn = null;
+                if (DialogTableReader.Read(rom, targetAddr, out string? subProb) is { } subTable)
+                {
+                    foreach (var slot in subTable)
+                    {
+                        if (slot.IsEnd) { subSteps.Add(new PayloadEditorForm.Step { IsEnd = true, EndRaw = slot.EndValue }); continue; }
+                        PayloadEditorForm.Step subStep;
+                        if (slot.RawEntry != null)
+                            subStep = new PayloadEditorForm.Step { RawEntry = slot.RawEntry, JumpTarget = slot.JumpTarget };
+                        else if (slot.Line!.Kind == DialogLineKind.Script)
+                        {
+                            string src = Disassemble(slot.Line.ScriptBytes);
+                            subStep = new PayloadEditorForm.Step
+                            {
+                                IsScript = true, Text = src, BaselineText = src,
+                                OriginalBytes = (byte[])slot.Line.ScriptBytes.Clone(),
+                                ScriptReadOnly = !IsFaithful(slot.Line.ScriptBytes, src),
+                            };
+                        }
+                        else
+                        {
+                            var (plain, pos, ctr) = DialogPreview.ExtractFormat(slot.Line.Text);
+                            subStep = new PayloadEditorForm.Step
+                            {
+                                Character = slot.Line.CharacterId, Text = plain.Replace("\n", "\r\n"), Position = pos, Center = ctr,
+                                ArgScript = slot.Line.Kind == DialogLineKind.Interpolated ? slot.Line.ScriptBytes : null,
+                            };
+                        }
+                        subStep.OriginalEntryOffset = slot.EntryOffset;
+                        subStep.OriginalKey = subStep.Key();
+                        subSteps.Add(subStep);
+                    }
+                    foreach (var end in subSteps.Where(s => s.IsEnd && s.EndRaw > 0 && s.EndRaw < subSteps.Count && !subSteps[(int)s.EndRaw].IsEnd))
+                        end.NextTalk = subSteps[(int)end.EndRaw];
+                    for (int i = 0; i < subTable.Count; i++)
+                        if (!subTable[i].IsEnd && subTable[i].Index != i + 1 && subTable[i].Index < subSteps.Count)
+                            subSteps[i].Next = subSteps[subTable[i].Index];
+                }
+                else
+                {
+                    subWarn = subProb != null ? $"Couldn't parse target dialog table ({subProb})." : "Target address is not a valid dialog table.";
+                }
+                (string? Error, int[]? EntryOffsets) SubCommit(List<DialogSlot>? subSlots, byte[]? _)
+                {
+                    if (subSlots == null) return ("Not a dialog table.", null);
+                    try
+                    {
+                        var written = DialogWriter.WriteTable(rom, subSlots);
+                        int newOff = (int)(written.TableAddress & 0x00FFFFFF);
+                        onTableWritten(newOff);
+                        File.WriteAllBytes(romPath, rom.ToArray());
+                        return (null, written.EntryOffsets);
+                    }
+                    catch (Exception ex)
+                    {
+                        return ($"Couldn't write to the ROM: {ex.Message}", null);
+                    }
+                }
+                using var subForm = new PayloadEditorForm($"Jump Target 0x{0x08000000 | targetAddr:X8}", subSteps, false, subWarn, SubCommit, rom.ToArray(), layoutOffset, OpenJumpTarget);
+                subForm.ShowDialog();
+            }
+
+            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget));
         }
     }
 }
