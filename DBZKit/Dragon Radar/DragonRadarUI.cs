@@ -2138,7 +2138,9 @@ namespace Dragon_Radar
         // move after a story event and similar "remember what happened" logic live here. ----
         private const int EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
+        private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
         private readonly ToolStripButton _addSavePointButton = new("Add Save Point") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new save point trigger (0x08010AC7)" };
+        private readonly ToolStripButton _addScouterLogButton = new("Add Scouter Log") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new Scouter log screen trigger (0x080191CB)" };
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
         private readonly ToolStripMenuItem _enterScriptItem = new(), _leaveScriptItem = new();
 
@@ -2150,10 +2152,13 @@ namespace Dragon_Radar
             _mapScriptsButton.ToolTipText = "The scripts this map runs when you enter and leave it";
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
+            _addScouterLogButton.Click += toolStrip_AddScouterLog_Click;
             _addWarpButton.Click += toolStrip_AddWarp_Click;
             viewportToolStrip.Items.Insert(addTrigIdx + 1, _addWarpButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 2, _addSavePointButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 3, _mapScriptsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 3, _addScouterLogButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 4, _mapScriptsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 5, _incomingWarpsButton);
             UpdateMapScriptsMenu();
         }
 
@@ -2173,6 +2178,7 @@ namespace Dragon_Radar
             string State(int offset) => !open ? "" : MapScriptPointer(offset) is int p and > 0 ? $"  (0x{0x08000000 | p:X8})" : "  (none -- add one)";
             _enterScriptItem.Text = "When entering this map..." + State(EnterScriptOffset);
             _leaveScriptItem.Text = "When leaving this map..." + State(LeaveScriptOffset);
+            UpdateIncomingWarpsMenu();
         }
 
         private async void EditMapScript(int offset)
@@ -2181,6 +2187,234 @@ namespace Dragon_Radar
             string when = offset == EnterScriptOffset ? "enter" : "leave";
             string title = $"Z{_currentEntry.Zone} A{_currentEntry.Area} {when} script";
             await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{entry + offset:X} --title=\"{title}\"");
+        }
+
+        private sealed record IncomingWarpSource(
+            MapEntry SourceMap,
+            Entity? SourceEntity,
+            string Label,
+            int ScriptFieldAddress = 0,
+            string? ScriptTitle = null);
+
+        private ROM? _incomingCacheRom;
+        private bool _incomingCacheDirty;
+        private Dictionary<(int Zone, int Area), List<IncomingWarpSource>> _incomingCache = new();
+
+        private static string MapWarpOpcodeName(int stepIndex) => stepIndex switch
+        {
+            35 => "LoadMapWithEntities",
+            36 => "LoadMapNoEntities",
+            38 => "WarpToMapWithEntities",
+            39 => "WarpToMapNoEntities",
+            _ => $"Op{stepIndex}"
+        };
+
+        private List<(int StepIndex, int Zone, int Area, int Variation, int X, int Y)> ExtractScriptMapWarps(int address, bool isDialog)
+        {
+            var results = new List<(int, int, int, int, int, int)>();
+            if (_rom == null || address <= 0 || address >= _rom.Length) return results;
+            var scripts = new List<byte[]>();
+            try
+            {
+                if (!isDialog)
+                    scripts.Add(_rom.ReadBytesAt(address, Math.Min(512, _rom.Length - address)));
+                else if (DrGero.Quests.DialogTableReader.Read(_rom, address, out _) is { } table)
+                    scripts.AddRange(table.Where(s => s.Line is { Kind: DrGero.Quests.DialogLineKind.Script }).Select(s => s.Line!.ScriptBytes));
+                else
+                    scripts.AddRange(DrGero.Quests.DialogReader.Read(_rom, address).Lines.Where(l => l.Kind == DrGero.Quests.DialogLineKind.Script).Select(l => l.ScriptBytes));
+            }
+            catch { return results; }
+
+            foreach (var bytes in scripts)
+            {
+                var pushed = new List<long>();
+                foreach (var ins in DrGero.Quests.InstructionDecoder.Decode(bytes))
+                {
+                    if (ins.Opcode is 0x00 or 0x01 or 0x1D) { pushed.AddRange(ins.Args); continue; }
+                    if (ins.Opcode == 0x06 && pushed.Count >= 1) { pushed[^1] = -pushed[^1]; continue; }
+                    if (ins.Opcode is 0x07 or 0x08 or 0x09 && pushed.Count >= 2)
+                    {
+                        long r = pushed[^1], l = pushed[^2];
+                        pushed.RemoveRange(pushed.Count - 2, 2);
+                        pushed.Add(ins.Opcode == 0x07 ? l + r : ins.Opcode == 0x08 ? l - r : l * r);
+                        continue;
+                    }
+                    if (ins.Opcode == 0x02 && ins.StepIndex is 35 or 36 or 38 or 39 && pushed.Count >= 5)
+                    {
+                        var a = pushed.Skip(pushed.Count - 5).ToArray();
+                        var item = (ins.StepIndex, (int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]);
+                        if (!results.Contains(item)) results.Add(item);
+                    }
+                    pushed.Clear();
+                }
+            }
+            return results;
+        }
+
+        private void RebuildIncomingWarpsCache()
+        {
+            _incomingCache = new();
+            _incomingCacheRom = _rom;
+            _incomingCacheDirty = _dirty;
+            if (_rom == null || _game == null) return;
+
+            void Add(int tz, int ta, IncomingWarpSource src)
+            {
+                if (!_incomingCache.TryGetValue((tz, ta), out var list))
+                    _incomingCache[(tz, ta)] = list = [];
+                list.Add(src);
+            }
+
+            int mapTableBase = _game.Config.MapEntriesOffset;
+            for (int mi = 0; mi < _game.MapEntries.Count; mi++)
+            {
+                var m = _game.MapEntries[mi];
+                int entryAddr = mapTableBase + mi * MapEntry.RecordSize;
+                string mapTag = $"Z{m.Zone} A{m.Area}";
+
+                // 1. Triggers (doors/edges + script/dialog warps)
+                foreach (var ent in EntityReader.ReadMapTriggers(_rom, m))
+                {
+                    if (ReadDoorWarp(ent) is { } door)
+                    {
+                        string kind = door.Edge ? "Map edge" : "Door / warp";
+                        Add(door.Zone, door.Area, new IncomingWarpSource(
+                            m, ent, $"{kind} from {mapTag} -> ({door.X}, {door.Y})"));
+                        continue;
+                    }
+                    int rec = TriggerRecordAddress(ent);
+                    if (rec <= 0 || ResolveTriggerScriptPayload(ent) is not { } payload) continue;
+                    _rom.PushPosition(rec);
+                    uint handler = (uint)_rom.ReadInt();
+                    _rom.PopPosition();
+                    bool isDialog = handler != TriggerScriptHandler;
+                    foreach (var w in ExtractScriptMapWarps(payload.ScriptAddress, isDialog))
+                    {
+                        string op = MapWarpOpcodeName(w.StepIndex);
+                        int fieldAddr = isDialog ? 0 : rec + 0x10;
+                        Add(w.Zone, w.Area, new IncomingWarpSource(
+                            m, ent, $"{mapTag} Trigger: {op} -> ({w.X}, {w.Y})",
+                            fieldAddr, $"{mapTag} trigger script"));
+                    }
+                }
+
+                // 2. Map Entry / Exit / Variation scripts
+                foreach (var (ptr, off, label) in new[] {
+                    (m.EntryScript, EnterScriptOffset, "Enter script"),
+                    (m.ExitScript, LeaveScriptOffset, "Exit script"),
+                    (m.VariationScript, 0x28, "Variation script") })
+                {
+                    if (ptr <= 0) continue;
+                    foreach (var w in ExtractScriptMapWarps(ptr, false))
+                    {
+                        string op = MapWarpOpcodeName(w.StepIndex);
+                        Add(w.Zone, w.Area, new IncomingWarpSource(
+                            m, null, $"{mapTag} {label}: {op} -> ({w.X}, {w.Y})",
+                            entryAddr + off, $"{mapTag} {label}"));
+                    }
+                }
+
+                // 3. Enemies / Characters with RunScriptFunc or RunDialogFunc
+                foreach (var ent in EntityReader.ReadMapScripts(_rom, m, _game.Config))
+                {
+                    if (ent.Kind is not (EntityKind.Enemy or EntityKind.Character) || ent.SourceAddress <= 0) continue;
+                    int actionObj = EnemyRecords.ActionObject(_rom, ent.SourceAddress);
+                    if (actionObj <= 0 || actionObj + 8 > _rom.Length) continue;
+                    int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
+                    if (func is not (EnemyRecords.RunScriptFunc or EnemyRecords.RunDialogFunc)) continue;
+                    uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
+                    if (ptr is < 0x08000000 or >= 0x0A000000) continue;
+                    int addr = (int)(ptr & 0x01FFFFFF);
+                    bool isDialog = func == EnemyRecords.RunDialogFunc;
+                    foreach (var w in ExtractScriptMapWarps(addr, isDialog))
+                    {
+                        string op = MapWarpOpcodeName(w.StepIndex);
+                        int fieldAddr = isDialog ? 0 : actionObj + 4;
+                        Add(w.Zone, w.Area, new IncomingWarpSource(
+                            m, ent, $"{mapTag} {ent.Kind}: {op} -> ({w.X}, {w.Y})",
+                            fieldAddr, $"{mapTag} {ent.Kind} script"));
+                    }
+                }
+            }
+        }
+
+        private void UpdateIncomingWarpsMenu()
+        {
+            bool open = _rom != null && _currentEntry != null && _game != null;
+            _incomingWarpsButton.Enabled = open;
+            _incomingWarpsButton.DropDownItems.Clear();
+            if (!open)
+            {
+                _incomingWarpsButton.Text = "Incoming (0)";
+                return;
+            }
+            if (_incomingCacheRom != _rom || _incomingCacheDirty != _dirty)
+                RebuildIncomingWarpsCache();
+
+            var key = (_currentEntry!.Zone, _currentEntry.Area);
+            _incomingCache.TryGetValue(key, out var list);
+            list ??= [];
+            _incomingWarpsButton.Text = $"Incoming ({list.Count})";
+
+            if (list.Count == 0)
+            {
+                _incomingWarpsButton.DropDownItems.Add(new ToolStripMenuItem("No scripts or warps point to this map.") { Enabled = false });
+                return;
+            }
+
+            foreach (var src in list)
+            {
+                var item = new ToolStripMenuItem(src.Label);
+                if (src.ScriptFieldAddress > 0)
+                {
+                    var goItem = new ToolStripMenuItem("Go to source map");
+                    goItem.Click += (_, _) => GoToIncomingSource(src);
+                    var editItem = new ToolStripMenuItem("Open source script in Legacy...");
+                    editItem.Click += async (_, _) =>
+                        await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{src.ScriptFieldAddress:X} --title=\"{src.ScriptTitle}\"");
+                    item.DropDownItems.Add(goItem);
+                    item.DropDownItems.Add(editItem);
+                }
+                else
+                {
+                    item.Click += (_, _) => GoToIncomingSource(src);
+                }
+                _incomingWarpsButton.DropDownItems.Add(item);
+            }
+        }
+
+        private void GoToIncomingSource(IncomingWarpSource src)
+        {
+            if (_game == null) return;
+            var node = FindMapNode(mapTreeView.Nodes, src.SourceMap);
+            if (node == null)
+            {
+                statusLabel.Text = $"Couldn't find Z{src.SourceMap.Zone} A{src.SourceMap.Area} in the map tree.";
+                return;
+            }
+            _variantEntry = src.SourceMap;
+            _variantIndex = Math.Max(0, src.SourceMap.Variation - 1);
+            mainViewTabControl.SelectedTab = mapViewerTabPage;
+            if (mapTreeView.SelectedNode == node) mapTreeView_AfterSelect(this, new TreeViewEventArgs(node));
+            else mapTreeView.SelectedNode = node;
+            node.EnsureVisible();
+
+            if (src.SourceEntity is { } targetEnt)
+            {
+                for (int i = 0; i < _currentEntities.Count; i++)
+                {
+                    var e = _currentEntities[i];
+                    if (e.Kind == targetEnt.Kind && e.SourceAddress == targetEnt.SourceAddress)
+                    {
+                        _selectedIndex = i;
+                        CenterMapOn(e.X, e.Y);
+                        UpdatePropertiesPanel();
+                        mapPictureBox.Invalidate();
+                        break;
+                    }
+                }
+            }
+            statusLabel.Text = $"Jumped to incoming source: {src.Label}";
         }
 
         // ---- zoom: mouse wheel over the map. Everything else stays in map pixels; only drawing,
@@ -4561,11 +4795,14 @@ namespace Dragon_Radar
                     CreateNewWarp((short)left, (short)top, (short)(left + width), (short)(top + height));
                 else if (_placingSavePoint)
                     CreateNewSavePoint((short)left, (short)top, (short)(left + width), (short)(top + height));
+                else if (_placingScouterLog)
+                    CreateNewScouterLog((short)left, (short)top, (short)(left + width), (short)(top + height));
                 else
                     CreateNewTrigger((short)left, (short)top, (short)(left + width), (short)(top + height));
 
                 _placingNewTrigger = false;
                 _placingSavePoint = false;
+                _placingScouterLog = false;
                 _placingWarp = false;
                 _placingTriggerStart = null;
                 _placingTriggerCurrent = null;
@@ -6120,6 +6357,7 @@ namespace Dragon_Radar
         // mapPictureBox_Paint for the live preview rectangle.
         private bool _placingNewTrigger;
         private bool _placingSavePoint;
+        private bool _placingScouterLog;
         private bool _placingWarp;
         private Point? _placingTriggerStart;
         private Point? _placingTriggerCurrent;
@@ -6130,6 +6368,7 @@ namespace Dragon_Radar
 
             _placingNewTrigger = true;
             _placingSavePoint = false;
+            _placingScouterLog = false;
             _placingWarp = false;
             mapPictureBox.Cursor = Cursors.Cross;
             statusLabel.Text = "Click and drag on the map to place the new trigger's zone (click without dragging for a default 16x16 box).";
@@ -6141,6 +6380,7 @@ namespace Dragon_Radar
 
             _placingNewTrigger = true;
             _placingSavePoint = false;
+            _placingScouterLog = false;
             _placingWarp = true;
             mapPictureBox.Cursor = Cursors.Cross;
             statusLabel.Text = "Click and drag on the map to place a new door/warp trigger (click without dragging for a 16x16 zone).";
@@ -6152,9 +6392,22 @@ namespace Dragon_Radar
 
             _placingNewTrigger = true;
             _placingSavePoint = true;
+            _placingScouterLog = false;
             _placingWarp = false;
             mapPictureBox.Cursor = Cursors.Cross;
             statusLabel.Text = "Click and drag on the map to place a new save point trigger (click without dragging for a 48x48 zone).";
+        }
+
+        private void toolStrip_AddScouterLog_Click(object? sender, EventArgs e)
+        {
+            if (_rom == null || _currentEntry == null) return;
+
+            _placingNewTrigger = true;
+            _placingSavePoint = false;
+            _placingScouterLog = true;
+            _placingWarp = false;
+            mapPictureBox.Cursor = Cursors.Cross;
+            statusLabel.Text = "Click and drag on the map to place a new Scouter log screen trigger (click without dragging for a 16x16 zone).";
         }
 
         private void CreateNewWarp(short x1, short y1, short x2, short y2)
@@ -6233,6 +6486,63 @@ namespace Dragon_Radar
             byte[] dataBytes = new byte[16];
             BitConverter.GetBytes(SaveHandler).CopyTo(dataBytes, 0);
             BitConverter.GetBytes(PressAEveryTime).CopyTo(dataBytes, 4);
+            BitConverter.GetBytes(x1).CopyTo(dataBytes, 8);
+            BitConverter.GetBytes(y1).CopyTo(dataBytes, 10);
+            BitConverter.GetBytes(x2).CopyTo(dataBytes, 12);
+            BitConverter.GetBytes(y2).CopyTo(dataBytes, 14);
+
+            int newDataFileOffset = _rom.AllocateFreeSpace(dataBytes.Length);
+            _rom.WriteBytesAt(newDataFileOffset, dataBytes);
+            int newDataPtrFull = 0x08000000 | newDataFileOffset;
+
+            int oldCount = _currentEntry.TriggerCount;
+            byte[] existingArray = oldCount > 0
+                ? _rom.ReadBytesAt(_currentEntry.MapTriggers, oldCount * 8)
+                : Array.Empty<byte>();
+
+            byte[] newArray = new byte[existingArray.Length + 8];
+            Buffer.BlockCopy(existingArray, 0, newArray, 0, existingArray.Length);
+            BitConverter.GetBytes(NewTriggerVTable).CopyTo(newArray, existingArray.Length);
+            BitConverter.GetBytes(newDataPtrFull).CopyTo(newArray, existingArray.Length + 4);
+
+            int newArrayFileOffset = _rom.AllocateFreeSpace(newArray.Length);
+            _rom.WriteBytesAt(newArrayFileOffset, newArray);
+
+            _rom.PatchInt32(mapEntryAddress.Value + 0x10, 0x08000000 | newArrayFileOffset);
+            _rom.PatchByte(mapEntryAddress.Value + 3, (byte)(oldCount + 1));
+
+            _currentEntry.MapTriggers = newArrayFileOffset;
+            _currentEntry.TriggerCount = (byte)(oldCount + 1);
+
+            _dirty = true;
+            RescanQuestsAndFlags();
+            int newTriggerFileOffset = newArrayFileOffset + existingArray.Length;
+            RefreshMapKeepingPending();
+
+            for (int i = 0; i < _currentEntities.Count; i++)
+            {
+                if (_currentEntities[i].Kind == EntityKind.Trigger && _currentEntities[i].SourceAddress == newTriggerFileOffset)
+                {
+                    _selectedIndex = i;
+                    break;
+                }
+            }
+            UpdateStatusLabel();
+            mapPictureBox.Invalidate();
+        }
+
+        private void CreateNewScouterLog(short x1, short y1, short x2, short y2)
+        {
+            if (_rom == null || _currentEntry == null) return;
+            int? mapEntryAddress = CurrentMapEntryAddress();
+            if (mapEntryAddress == null) return;
+
+            const int ScouterLogHandler = unchecked((int)0x080191CB); // MapTrigger_CreateScouterLog
+            const int PressAFacingUp = unchecked((int)0x0800D87F);    // Press A facing Up -- every time
+
+            byte[] dataBytes = new byte[16];
+            BitConverter.GetBytes(ScouterLogHandler).CopyTo(dataBytes, 0);
+            BitConverter.GetBytes(PressAFacingUp).CopyTo(dataBytes, 4);
             BitConverter.GetBytes(x1).CopyTo(dataBytes, 8);
             BitConverter.GetBytes(y1).CopyTo(dataBytes, 10);
             BitConverter.GetBytes(x2).CopyTo(dataBytes, 12);
