@@ -65,6 +65,7 @@ namespace Dragon_Radar
             BuildMapManagement();
             npcListView.MouseUp += npcListView_MouseUp;
             BuildViewportPanel();
+            BuildMapEntitiesBrowserPanel();
             mapPictureBox.Paint += DrawViewportOverlay; // after mapPictureBox_Paint so it draws on top
             BuildEditorTab();
         }
@@ -1581,6 +1582,114 @@ namespace Dragon_Radar
         private Panel _decorVisiblePanel = null!;
         private CheckBox _decorVisibleCheck = null!;
         private bool _suppressDecorVisibleEvents;
+
+        private GroupBox _entityBrowserGroup = null!;
+        private ComboBox _entityFilterCombo = null!;
+        private ListBox _entityBrowserList = null!;
+        private bool _suppressEntityBrowserEvents;
+
+        private sealed record EntityBrowserItem(int Index, string Text)
+        {
+            public override string ToString() => Text;
+        }
+
+        private void BuildMapEntitiesBrowserPanel()
+        {
+            _entityFilterCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Dock = DockStyle.Top
+            };
+            _entityFilterCombo.Items.AddRange(new object[]
+            {
+                "All Entities",
+                "Enemies",
+                "Triggers / Scripts",
+                "Characters / NPCs",
+                "Items",
+                "Objects",
+                "Decorations",
+                "Level Gates"
+            });
+            _entityFilterCombo.SelectedIndex = 0;
+            _entityFilterCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (!_suppressEntityBrowserEvents) RefreshEntityBrowserList();
+            };
+
+            _entityBrowserList = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                IntegralHeight = false
+            };
+            _entityBrowserList.SelectedIndexChanged += (_, _) =>
+            {
+                if (_suppressEntityBrowserEvents) return;
+                if (_entityBrowserList.SelectedItem is not EntityBrowserItem item) return;
+                if (item.Index < 0 || item.Index >= _currentEntities.Count) return;
+                _selectedIndex = item.Index;
+                var ent = _currentEntities[item.Index];
+                if (mapPictureBox.Parent is ScrollableControl sc)
+                {
+                    int tx = Math.Max(0, (int)(ent.X * _zoom) - sc.ClientSize.Width / 2);
+                    int ty = Math.Max(0, (int)(ent.Y * _zoom) - sc.ClientSize.Height / 2);
+                    sc.AutoScrollPosition = new Point(tx, ty);
+                }
+                UpdatePropertiesPanel();
+                mapPictureBox.Invalidate();
+            };
+
+            _entityBrowserGroup = new GroupBox
+            {
+                Text = "Map Entities (Select to Jump)",
+                Dock = DockStyle.Top,
+                Height = 220,
+                Padding = new Padding(4)
+            };
+            _entityBrowserGroup.Controls.Add(_entityBrowserList);
+            _entityBrowserGroup.Controls.Add(_entityFilterCombo);
+            propertiesTabPage.Controls.Add(_entityBrowserGroup);
+        }
+
+        private void RefreshEntityBrowserList()
+        {
+            if (_entityBrowserList == null || _entityFilterCombo == null) return;
+            _suppressEntityBrowserEvents = true;
+            try
+            {
+                int filter = _entityFilterCombo.SelectedIndex;
+                var items = new List<EntityBrowserItem>();
+                for (int i = 0; i < _currentEntities.Count; i++)
+                {
+                    var e = _currentEntities[i];
+                    bool match = filter switch
+                    {
+                        1 => e.Kind == EntityKind.Enemy,
+                        2 => e.Kind is EntityKind.Trigger or EntityKind.SpawnScript,
+                        3 => e.Kind == EntityKind.Character,
+                        4 => e.Kind == EntityKind.Item,
+                        5 => e.Kind == EntityKind.Object,
+                        6 => e.Kind == EntityKind.Decoration,
+                        7 => e.Kind == EntityKind.LevelGate,
+                        _ => true
+                    };
+                    if (match)
+                        items.Add(new EntityBrowserItem(i, $"{DescribeEntityAt(i)}  @ ({e.X}, {e.Y})"));
+                }
+
+                _entityBrowserList.BeginUpdate();
+                _entityBrowserList.Items.Clear();
+                foreach (var it in items) _entityBrowserList.Items.Add(it);
+                int selIdx = items.FindIndex(x => x.Index == _selectedIndex);
+                if (selIdx >= 0) _entityBrowserList.SelectedIndex = selIdx;
+                _entityBrowserList.EndUpdate();
+                _entityBrowserGroup.Text = $"Map Entities ({items.Count})";
+            }
+            finally
+            {
+                _suppressEntityBrowserEvents = false;
+            }
+        }
 
         private void BuildDecorVisiblePanel()
         {
@@ -4566,6 +4675,7 @@ namespace Dragon_Radar
         // rather than guessing a friendly name it can't back up.
         private void UpdatePropertiesPanel()
         {
+            RefreshEntityBrowserList();
             bool hasSelection = _selectedIndex >= 0 && _selectedIndex < _currentEntities.Count;
             propertiesGroupBox.Enabled = hasSelection;
             _selectedTriggerPayloadFileOffset = null;
