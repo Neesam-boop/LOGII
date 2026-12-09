@@ -46,6 +46,7 @@ namespace DrGero
             ("MeleeStrike", AttackRange.Melee, "Punch / bite when touching the player"),
             ("FireKiBlast", AttackRange.Ranged, "Line up and fire a ki blast"),
             ("FireWaveShot", AttackRange.Ranged, "Line up and fire an energy wave"),
+            ("EnergyWaveAttack", AttackRange.Ranged, "Line up and release Ladybug's energy aura & wave"),
             ("FireSmallShot", AttackRange.Ranged, "Line up and fire a small fast shot"),
             ("ThrowBomb", AttackRange.Ranged, "Line up and lob a bomb (hurts everyone where it lands)"),
             ("BreatheFire", AttackRange.Ranged, "Line up and breathe fire"),
@@ -278,6 +279,7 @@ namespace DrGero
             "MeleeStrike" => T("MeleeStrike", 1),
             "DashTackle" => T("DashTackle", Math.Max(Speed * 2, 384), 32),
             "LungeAtPlayer" => T("LungeAtPlayer", Math.Max(Speed * 2, 384), 32),
+            "EnergyWaveAttack" => T("EnergyWaveAttack", 64),
             _ => L(name),
         };
 

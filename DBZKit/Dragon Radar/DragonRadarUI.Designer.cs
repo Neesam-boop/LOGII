@@ -57,7 +57,6 @@
             propertiesLabel = new Label();
             editScriptButton = new Button();
             editDialogueButton = new Button();
-            duplicateTriggerButton = new Button();
             addDialogueTriggerButton = new Button();
             npcPlaceModeCombo = new ComboBox();
             deleteTriggerButton = new Button();
@@ -336,7 +335,6 @@
             // propertiesTabPage
             //
             propertiesTabPage.Controls.Add(deleteTriggerButton);
-            propertiesTabPage.Controls.Add(duplicateTriggerButton);
             propertiesTabPage.Controls.Add(addDialogueTriggerButton);
             propertiesTabPage.Controls.Add(editDialogueButton);
             propertiesTabPage.Controls.Add(editScriptButton);
@@ -409,20 +407,6 @@
             npcPlaceModeCombo.Name = "npcPlaceModeCombo";
             npcPlaceModeCombo.SelectedIndex = 0;
             npcPlaceModeCombo.SelectedIndexChanged += npcPlaceModeCombo_SelectedIndexChanged;
-            //
-            // duplicateTriggerButton
-            //
-            // CREATE: clones the selected trigger's full record (condition/function
-            // pointers copied VERBATIM -- see DuplicateTriggerButton_Click for why: we
-            // don't need to understand what they do to reuse a known-working pair) into
-            // free space, appends it as a new slot in this map's trigger array, and
-            // selects it so you can move it and Edit Script its payload.
-            duplicateTriggerButton.Dock = DockStyle.Top;
-            duplicateTriggerButton.Height = 32;
-            duplicateTriggerButton.Name = "duplicateTriggerButton";
-            duplicateTriggerButton.Text = "Duplicate Trigger (New)";
-            duplicateTriggerButton.Enabled = false;
-            duplicateTriggerButton.Click += duplicateTriggerButton_Click;
             //
             // deleteTriggerButton
             //
@@ -631,7 +615,6 @@
         private Label propertiesLabel;
         private Button editScriptButton;
         private Button editDialogueButton;
-        private Button duplicateTriggerButton;
         private Button deleteTriggerButton;
         private TabPage questsTabPage;
         private ListView questListView;

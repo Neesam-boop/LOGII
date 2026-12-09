@@ -33,7 +33,7 @@ namespace Dragon_Radar
             if (editDialogueButton.Parent is Control propHost)
             {
                 int insertIdx = propHost.Controls.GetChildIndex(editScriptButton);
-                foreach (var b in new[] { editScriptButton, editDialogueButton, duplicateTriggerButton, deleteTriggerButton })
+                foreach (var b in new[] { editScriptButton, editDialogueButton, deleteTriggerButton })
                     propHost.Controls.Remove(b);
 
                 var actionsBox = new GroupBox
@@ -56,7 +56,7 @@ namespace Dragon_Radar
                 _previewScriptButton = new Button { Text = "Preview Script", Height = 28, Enabled = false };
                 _previewScriptButton.Click += (_, _) => ToggleScriptPreview();
 
-                foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, duplicateTriggerButton, _previewScriptButton, deleteTriggerButton })
+                foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, _previewScriptButton, deleteTriggerButton })
                 {
                     b.Dock = DockStyle.Fill;
                     b.Height = 28;
@@ -67,9 +67,9 @@ namespace Dragon_Radar
                 actionsGrid.Controls.Add(editScriptButton, 0, 0);
                 actionsGrid.Controls.Add(editDialogueButton, 1, 0);
                 actionsGrid.Controls.Add(_setCheckFlagButton, 0, 1);
-                actionsGrid.Controls.Add(duplicateTriggerButton, 1, 1);
-                actionsGrid.Controls.Add(_previewScriptButton, 0, 2);
-                actionsGrid.Controls.Add(deleteTriggerButton, 1, 2);
+                actionsGrid.Controls.Add(_previewScriptButton, 1, 1);
+                actionsGrid.Controls.Add(deleteTriggerButton, 0, 2);
+                actionsGrid.SetColumnSpan(deleteTriggerButton, 2);
 
                 actionsBox.Controls.Add(actionsGrid);
                 propHost.Controls.Add(actionsBox);
@@ -1901,7 +1901,7 @@ namespace Dragon_Radar
         private Panel _enemyStatsPanel = null!;
         private NumericUpDown _enemyHp = null!, _enemyStr = null!, _enemyPow = null!, _enemyEnd = null!;
         private ExpEditor _enemyExp = null!;
-        private CheckBox _enemyBoss = null!;
+        private CheckBox _enemyBossBar = null!, _enemyStayStanding = null!;
         private Label _enemyStatsNote = null!, _enemyCountLabel = null!;
 
         private static NumericUpDown StatBox(int max) => new() { Minimum = 0, Maximum = max, Width = 90 };
@@ -1918,15 +1918,16 @@ namespace Dragon_Radar
             }
             Cell("HP", _enemyHp); Cell("STR", _enemyStr);
             Cell("POW", _enemyPow); Cell("END", _enemyEnd);
-            _enemyBoss = new CheckBox { Text = "Boss enemy (HP bar + stay standing at 0 HP)", AutoSize = true, Margin = new Padding(0, 6, 0, 2) };
+            _enemyBossBar = new CheckBox { Text = "Boss HP bar", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+            _enemyStayStanding = new CheckBox { Text = "Stay standing at 0 HP (run dialog/script instead of exploding)", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
             var apply = new Button { Text = "Apply to this enemy", AutoSize = true };
             apply.Click += (_, _) => ApplySelectedEnemyStats();
             _enemyStatsNote = new Label { AutoSize = true, MaximumSize = new Size(330, 0), ForeColor = SystemColors.GrayText };
             _enemyCountLabel = new Label { AutoSize = true, MaximumSize = new Size(330, 0), Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 0, 0, 4) };
             var stack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Location = new Point(8, 6) };
-            stack.Controls.AddRange([_enemyCountLabel, grid, _enemyBoss, new Label { Text = "EXP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 6, 0, 0) },
+            stack.Controls.AddRange([_enemyCountLabel, grid, _enemyBossBar, _enemyStayStanding, new Label { Text = "EXP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 6, 0, 0) },
                 _enemyExp, apply, _enemyStatsNote]);
-            _enemyStatsPanel = new Panel { Dock = DockStyle.Top, Height = 390, Visible = false, AutoScroll = true };
+            _enemyStatsPanel = new Panel { Dock = DockStyle.Top, Height = 410, Visible = false, AutoScroll = true };
             _enemyStatsPanel.Controls.Add(stack);
             propertiesTabPage.Controls.Add(_enemyStatsPanel);
             BuildEnemyBehaviourPanel();
@@ -1949,8 +1950,12 @@ namespace Dragon_Radar
             _enemyExp.ExpTable = EnemyStats.ExpTable(_rom, _game.Config); // this ROM's table (a different ROM may be open now)
             _enemyExp.ExactAllowed = true; // an unsaved enemy is written into the ROM on Apply
             _enemyExp.Load(s.Exp, entity.SourceAddress != 0 ? EnemyRecords.ReadExactExp(_rom, entity.SourceAddress) : null);
-            _enemyBoss.Enabled = EnemyStats.SupportsBossToggle(_game.Config);
-            _enemyBoss.Checked = _enemyBoss.Enabled && EnemyStats.IsBoss(_rom, _game.Config, entity.StatIndex);
+            bool canToggle = EnemyStats.SupportsBossToggle(_game.Config);
+            _enemyBossBar.Enabled = canToggle;
+            _enemyStayStanding.Enabled = canToggle;
+            var (bossBar, stayStanding) = canToggle ? EnemyStats.ReadDefeatFlags(_rom, _game.Config, entity.StatIndex) : (false, false);
+            _enemyBossBar.Checked = bossBar;
+            _enemyStayStanding.Checked = stayStanding;
             int sharing = EnemyStats.CountUsers(_rom, _game.MapEntries, entity.StatIndex);
             if (entity.SourceAddress == 0) sharing++; // this one isn't written into the ROM yet
             int total = EnemyRecords.EnumerateRecords(_rom, _game.MapEntries).Count();
@@ -2001,8 +2006,8 @@ namespace Dragon_Radar
                     Index = index, Hp = (int)_enemyHp.Value, Str = (int)_enemyStr.Value, Pow = (int)_enemyPow.Value,
                     End = (int)_enemyEnd.Value, Exp = _enemyExp.Value, // 0 in Exact mode
                 });
-                if (_enemyBoss.Enabled)
-                    EnemyStats.SetBoss(_rom, _game.Config, index, _enemyBoss.Checked);
+                if (_enemyBossBar.Enabled)
+                    EnemyStats.SetDefeatFlags(_rom, _game.Config, index, _enemyBossBar.Checked, _enemyStayStanding.Checked);
                 _dirty = true;
                 string expText = _enemyExp.IsExact ? $" It gives exactly {_enemyExp.ExactAmount:N0} EXP at every level." : "";
                 statusLabel.Text = (index != s.Index
@@ -5608,7 +5613,6 @@ namespace Dragon_Radar
             editDialogueButton.Enabled = false;
             if (_previewScriptButton != null && !_previewRunning) _previewScriptButton.Enabled = false;
             if (_setCheckFlagButton != null) { _setCheckFlagButton.Enabled = false; _setCheckFlagButton.Visible = false; }
-            duplicateTriggerButton.Enabled = false;
             deleteTriggerButton.Enabled = false;
             addDialogueTriggerButton.Enabled = false;
             _levelGatePanel.Visible = false; // re-shown below for a Level Gate
@@ -5682,7 +5686,6 @@ namespace Dragon_Radar
                     }
                     // Duplicate/Delete rewrite MapEntry.mapTriggers[], so they only apply to triggers in
                     // that list -- not to the layout's own trigger list (doors/warps).
-                    duplicateTriggerButton.Enabled = _currentEntry != null && mainList;
                     deleteTriggerButton.Enabled = _currentEntry != null && mainList;
 
                     if (payload != null)
@@ -7386,112 +7389,6 @@ namespace Dragon_Radar
             mapPictureBox.Invalidate();
         }
 
-        /// <summary>
-        /// CREATE. Clones the selected trigger's full record into free space and appends
-        /// it as a new slot in the current map's trigger array.
-        ///
-        /// CONFIRMED via IDA 2026-09-19 (search_structs / type_inspect): every known
-        /// trigger variant (MapTriggerDialog/Script/SavePoint/DualRect) shares the same
-        /// leading shape -- condition (a function pointer, called via Condition_Evaluate),
-        /// function (ALSO a function pointer -- MapTrigger_InitBase passes it through
-        /// call_ctor, which is a trivial thunk that just calls it: `a1(a1)`), then
-        /// x1/y1/x2/y2 as signed int16 corners. The largest confirmed variant
-        /// (MapTriggerDualRect) is 24 bytes, so that's what gets cloned regardless of
-        /// which variant this particular trigger actually is -- copying a few extra
-        /// bytes nobody reads is harmless; guessing the wrong variant and copying too few
-        /// would not be. condition/function are copied VERBATIM rather than synthesized:
-        /// they're executable-code pointers, not data, and this way the clone is
-        /// guaranteed to use the exact same (already working) condition-test and
-        /// constructor as the trigger it was copied from.
-        /// </summary>
-        private void duplicateTriggerButton_Click(object? sender, EventArgs e)
-        {
-            if (_rom == null) return;
-            if (_selectedIndex < 0 || _selectedIndex >= _currentEntities.Count) return;
-            var entity = _currentEntities[_selectedIndex];
-            if (entity.Kind != EntityKind.Trigger || entity.SourceAddress == 0) return;
-
-            int? mapEntryAddress = CurrentMapEntryAddress();
-            if (mapEntryAddress == null || _currentEntry == null) return;
-
-            // FIXED 2026-09-19: ROM.ReadPointer() strips the 0x08 top byte before
-            // returning -- vTable/dataPtr here are plain file offsets, NOT full
-            // 0x08xxxxxx pointers. The old "(dataPtr & 0xFF000000) == 0x08000000" check
-            // was always false (so this silently did nothing), AND vTable was being
-            // written straight into the new array entry without its top byte -- the new
-            // trigger's vtable field would have pointed at EWRAM/garbage instead of ROM.
-            // Both are reconstructed to full addresses below before being stored anywhere
-            // the GAME will read them back (MapEntry.MapTriggers/entity SourceAddress
-            // fields, by contrast, are conventionally stored as plain offsets throughout
-            // this codebase -- see EntityReader/MapEntry.Read -- so those stay unmasked).
-            _rom.PushPosition(entity.SourceAddress);
-            int vTable = _rom.ReadPointer();
-            int dataPtr = _rom.ReadPointer();
-            _rom.PopPosition();
-            if (dataPtr <= 0 || vTable <= 0) return;
-            int vTableFull = 0x08000000 | vTable;
-
-            byte[] cloneBytes = _rom.ReadBytesAt(dataPtr, 24);
-
-            // Nudge the clone's rectangle so it isn't drawn EXACTLY on top of the
-            // original -- without this, "Duplicate" visibly appears to do nothing (the
-            // new trigger is real, it's just perfectly hidden behind the one it was
-            // copied from). x1/x2 are signed int16 at +8/+12 in every known variant.
-            const short offset = 16;
-            short x1 = BitConverter.ToInt16(cloneBytes, 8);
-            short x2 = BitConverter.ToInt16(cloneBytes, 12);
-            BitConverter.GetBytes((short)(x1 + offset)).CopyTo(cloneBytes, 8);
-            BitConverter.GetBytes((short)(x2 + offset)).CopyTo(cloneBytes, 12);
-
-            int newDataPtrFileOffset = _rom.AllocateFreeSpace(cloneBytes.Length);
-            _rom.WriteBytesAt(newDataPtrFileOffset, cloneBytes);
-            int newDataPtrFull = 0x08000000 | newDataPtrFileOffset;
-
-            int oldCount = _currentEntry.TriggerCount;
-            byte[] existingArray = oldCount > 0
-                ? _rom.ReadBytesAt(_currentEntry.MapTriggers, oldCount * 8)
-                : Array.Empty<byte>();
-
-            byte[] newArray = new byte[existingArray.Length + 8];
-            Buffer.BlockCopy(existingArray, 0, newArray, 0, existingArray.Length);
-            BitConverter.GetBytes(vTableFull).CopyTo(newArray, existingArray.Length);
-            BitConverter.GetBytes(newDataPtrFull).CopyTo(newArray, existingArray.Length + 4);
-
-            int newArrayFileOffset = _rom.AllocateFreeSpace(newArray.Length);
-            _rom.WriteBytesAt(newArrayFileOffset, newArray);
-
-            _rom.PatchInt32(mapEntryAddress.Value + 0x10, 0x08000000 | newArrayFileOffset);
-            _rom.PatchByte(mapEntryAddress.Value + 3, (byte)(oldCount + 1));
-
-            // Keep the in-memory MapEntry (shared with the tree node's Tag) in sync --
-            // EntityReader reads entry.MapTriggers/TriggerCount (these C# fields, not a
-            // fresh ROM parse) to know where/how many triggers to read, so without this
-            // the refresh below would still show the old count. Stored as a plain offset
-            // (matching MapEntry.Read's own convention via ROM.ReadPointer()), NOT the
-            // 0x08-prefixed value just patched into the ROM.
-            _currentEntry.MapTriggers = newArrayFileOffset;
-            _currentEntry.TriggerCount = (byte)(oldCount + 1);
-
-            _dirty = true;
-            RescanQuestsAndFlags(); // the clone carries over whatever script/dialogue the original had
-            int newTriggerFileOffset = newArrayFileOffset + existingArray.Length; // the slot just appended
-            RefreshMapKeepingPending();
-
-            // Re-select the new trigger -- toolStrip_RefreshMap_Click's reload always
-            // resets _selectedIndex to -1, which (combined with the offset above) was
-            // the other half of "Duplicate looks like it does nothing": even once you
-            // could see the new rectangle, nothing told you it was the one just created.
-            for (int i = 0; i < _currentEntities.Count; i++)
-            {
-                if (_currentEntities[i].Kind == EntityKind.Trigger && _currentEntities[i].SourceAddress == newTriggerFileOffset)
-                {
-                    _selectedIndex = i;
-                    break;
-                }
-            }
-            UpdateStatusLabel();
-            mapPictureBox.Invalidate();
-        }
 
         /// <summary>
         /// DELETE. Removes the selected trigger's slot from the current map's trigger

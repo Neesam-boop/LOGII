@@ -161,6 +161,11 @@ namespace DrGero
 
         public const uint DefaultDefeatNode = 0x086D2B6Cu;
         public const uint BossDefeatNode = 0x086FF3C4u;
+        private const uint NormalBarFn = 0x0801A7DFu;
+        private const uint BossBarFn = 0x0801A825u;
+        private const uint BossAuxFn = 0x0801A829u;
+        private const uint NormalDeathFn = 0x0801A74Du;
+        private const uint BossStandDeathFn = 0x0801A82Du;
 
         public static bool SupportsBossToggle(Game game) => game.ScouterStatsOffset == 0x6D56AC;
 
@@ -171,15 +176,44 @@ namespace DrGero
             return (uint)U32(rom, table + index * EntrySize + 0x14);
         }
 
+        public static (bool BossBar, bool StayStanding) ReadDefeatFlags(ROM rom, Game game, int index)
+        {
+            uint ptr = DefeatNode(rom, game, index);
+            if (ptr is < 0x08000000u or >= 0x0A000000u) return (false, false);
+            int off = (int)(ptr & 0x01FFFFFFu);
+            if (off + 12 > rom.Length) return (false, false);
+            uint fn0 = (uint)U32(rom, off);
+            uint fn8 = (uint)U32(rom, off + 8);
+            return (fn0 == BossBarFn, fn8 == BossStandDeathFn);
+        }
+
         public static bool IsBoss(ROM rom, Game game, int index) => DefeatNode(rom, game, index) == BossDefeatNode;
 
-        public static void SetBoss(ROM rom, Game game, int index, bool boss)
+        public static void SetDefeatFlags(ROM rom, Game game, int index, bool bossBar, bool stayStanding)
         {
             if (!SupportsBossToggle(game)) return;
             int table = TableAddress(rom, game);
             if (table <= 0 || index < 0 || index >= Capacity(rom, table) || table + (index + 1) * EntrySize > rom.Length) return;
-            rom.PatchInt32(table + index * EntrySize + 0x14, unchecked((int)(boss ? BossDefeatNode : DefaultDefeatNode)));
+
+            uint nodePtr;
+            if (!bossBar && !stayStanding)
+                nodePtr = DefaultDefeatNode;
+            else if (bossBar && stayStanding)
+                nodePtr = BossDefeatNode;
+            else
+            {
+                byte[] node = new byte[12];
+                BitConverter.GetBytes(bossBar ? BossBarFn : NormalBarFn).CopyTo(node, 0);
+                BitConverter.GetBytes(bossBar ? BossAuxFn : 0u).CopyTo(node, 4);
+                BitConverter.GetBytes(stayStanding ? BossStandDeathFn : NormalDeathFn).CopyTo(node, 8);
+                int off = rom.AllocateFreeSpace(12);
+                rom.WriteBytesAt(off, node);
+                nodePtr = 0x08000000u | (uint)off;
+            }
+            rom.PatchInt32(table + index * EntrySize + 0x14, unchecked((int)nodePtr));
         }
+
+        public static void SetBoss(ROM rom, Game game, int index, bool boss) => SetDefeatFlags(rom, game, index, boss, boss);
 
         public const int MaxLevel = 50;
 
