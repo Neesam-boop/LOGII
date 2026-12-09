@@ -2403,17 +2403,17 @@ namespace Dragon_Radar
                         return;
                     }
                     // Fallback: scan raw 4-byte entry pointers up to END so a single unreadable step doesn't hide Mode 5 jumps.
-                    byte[] raw = _rom.RawBytes;
-                    for (int si = 0; si < 256 && tblAddr + si * 4 + 4 <= raw.Length; si++)
+                    for (int si = 0; si < 256 && tblAddr + si * 4 + 4 <= _rom.Length; si++)
                     {
-                        uint v = BitConverter.ToUInt32(raw, tblAddr + si * 4);
+                        uint v = BitConverter.ToUInt32(_rom.ReadBytesAt(tblAddr + si * 4, 4), 0);
                         int entry = (int)(v & 0x00FFFFFF);
-                        if ((v >> 24) != 0x08 || entry + 8 > raw.Length) break;
-                        byte mode = raw[entry + 2];
+                        if ((v >> 24) != 0x08 || entry + 8 > _rom.Length) break;
+                        byte[] entryBytes = _rom.ReadBytesAt(entry, 8);
+                        byte mode = entryBytes[2];
                         if (mode > 5) break;
                         if (mode == 5)
                         {
-                            uint tgtPtr = BitConverter.ToUInt32(raw, entry + 4);
+                            uint tgtPtr = BitConverter.ToUInt32(entryBytes, 4);
                             int tgt = (tgtPtr >> 24) == 0x08 ? (int)(tgtPtr & 0x00FFFFFF) : 0;
                             if (tgt > 0)
                             {
@@ -4339,6 +4339,119 @@ namespace Dragon_Radar
             _ => Color.White
         };
 
+        private static GraphicsPath RoundedRectPath(RectangleF r, float radius)
+        {
+            var path = new GraphicsPath();
+            float d = Math.Max(0f, Math.Min(radius * 2f, Math.Min(r.Width, r.Height)));
+            if (d <= 0.5f) { path.AddRectangle(r); return path; }
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private void DrawModernTriggerBox(Graphics g, Entity entity, int triggerNum, bool selected)
+        {
+            Color accent = Color.FromArgb(20, 184, 166); // teal for story/script triggers
+            string label = $"Trigger {triggerNum}";
+
+            if (ReadDoorWarp(entity) is { } warp)
+            {
+                accent = Color.FromArgb(245, 158, 11); // warm amber for warps/doors
+                label = warp.Edge ? $"Edge -> Z{warp.Zone} A{warp.Area}" : $"Warp -> Z{warp.Zone} A{warp.Area}";
+            }
+            else if (IsSavePoint(entity))
+            {
+                accent = Color.FromArgb(168, 85, 247); // purple for save points
+                label = $"Save {triggerNum}";
+            }
+            else if (_rom != null && TriggerRecordAddress(entity) is int rec and > 0 && rec + 4 <= _rom.Length)
+            {
+                uint handler = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(rec, 4), 0);
+                if (handler == 0x080191CBu)
+                {
+                    accent = Color.FromArgb(168, 85, 247);
+                    label = $"Scouter {triggerNum}";
+                }
+                else if (handler == TriggerScriptHandler)
+                {
+                    label = $"Script {triggerNum}";
+                }
+            }
+
+            var rect = new RectangleF(entity.X, entity.Y, Math.Max(2, entity.Width), Math.Max(2, entity.Height));
+            var prevSmooth = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            try
+            {
+                float radius = Math.Min(4f, Math.Min(rect.Width, rect.Height) / 4f);
+                using var path = RoundedRectPath(rect, radius);
+                using (var fill = new SolidBrush(Color.FromArgb(selected ? 52 : 30, accent)))
+                    g.FillPath(fill, path);
+
+                if (selected)
+                {
+                    using var selPen = new Pen(Color.FromArgb(230, 245, 255), 1.6f);
+                    g.DrawPath(selPen, path);
+                }
+                else
+                {
+                    using var borderPen = new Pen(Color.FromArgb(215, accent), 1.25f);
+                    g.DrawPath(borderPen, path);
+                }
+
+                // Compact dark-glass pill badge in top-left corner when box is large enough
+                if (rect.Width >= 26 && rect.Height >= 13)
+                {
+                    using var font = new Font("Segoe UI", 6.2f, FontStyle.Bold);
+                    var sz = g.MeasureString(label, font);
+                    float pw = Math.Min(rect.Width - 4f, sz.Width + 6f);
+                    float ph = Math.Min(rect.Height - 4f, sz.Height + 1f);
+                    if (pw >= 16f && ph >= 9f)
+                    {
+                        var pill = new RectangleF(rect.X + 2.5f, rect.Y + 2.5f, pw, ph);
+                        using var pillPath = RoundedRectPath(pill, 2.5f);
+                        using var pillBg = new SolidBrush(Color.FromArgb(195, 18, 22, 28));
+                        using var pillBorder = new Pen(Color.FromArgb(180, accent), 0.8f);
+                        using var txtBrush = new SolidBrush(Color.White);
+                        g.FillPath(pillBg, pillPath);
+                        g.DrawPath(pillBorder, pillPath);
+                        var prevClip = g.Clip;
+                        g.SetClip(pill, CombineMode.Intersect);
+                        g.DrawString(label, font, txtBrush, pill.X + 3f, pill.Y + 0.5f);
+                        g.Clip = prevClip;
+                    }
+                }
+
+                // Corner resize handles on selected trigger
+                if (selected)
+                {
+                    const float hs = 3.5f;
+                    PointF[] corners =
+                    [
+                        new(rect.Left, rect.Top),
+                        new(rect.Right, rect.Top),
+                        new(rect.Left, rect.Bottom),
+                        new(rect.Right, rect.Bottom),
+                    ];
+                    using var hFill = new SolidBrush(Color.White);
+                    using var hPen = new Pen(accent, 1f);
+                    foreach (var c in corners)
+                    {
+                        var hr = new RectangleF(c.X - hs / 2f, c.Y - hs / 2f, hs, hs);
+                        g.FillRectangle(hFill, hr);
+                        g.DrawRectangle(hPen, hr.X, hr.Y, hr.Width, hr.Height);
+                    }
+                }
+            }
+            finally
+            {
+                g.SmoothingMode = prevSmooth;
+            }
+        }
+
         private void mapPictureBox_Paint(object? sender, PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -4421,7 +4534,7 @@ namespace Dragon_Radar
                     using (var pen = new Pen(ColorFor(entity.Kind), 1))
                         g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
 
-                if (!inGame && i == _selectedIndex)
+                if (!inGame && i == _selectedIndex && entity.Kind != EntityKind.Trigger)
                 {
                     using var selectPen = new Pen(Color.White, 1) { DashStyle = DashStyle.Dash };
                     int w = entity.Width + 4;
@@ -4430,6 +4543,7 @@ namespace Dragon_Radar
                 }
             }
 
+            int triggerDrawIdx = 0;
             for (int i = 0; i < _currentEntities.Count; i++)
             {
                 var entity = _currentEntities[i];
@@ -4441,9 +4555,15 @@ namespace Dragon_Radar
 
                 if (entity.Width > 0 || entity.Height > 0)
                 {
-                    // Trigger zone — draw the actual rect so misalignment is obvious at a glance.
                     if (!inGame)
-                        g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
+                    {
+                        if (entity.Kind == EntityKind.Trigger)
+                            DrawModernTriggerBox(g, entity, triggerDrawIdx++, i == _selectedIndex);
+                        else
+                            g.DrawRectangle(pen, entity.X, entity.Y, entity.Width, entity.Height);
+                    }
+                    else if (entity.Kind == EntityKind.Trigger)
+                        triggerDrawIdx++;
                 }
                 else if (entity.Kind == EntityKind.LevelGate)
                 {
