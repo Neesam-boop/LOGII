@@ -534,7 +534,7 @@ namespace Legacy
                         lines.Add($"{pad}DespawnCharacter({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.FindCharacter:
-                        lines.Add($"{pad}ShowDecoration({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}ShowDecoration({s.A});");
                         break;
                     case StepKind.SpawnCharacter:
                         lines.Add($"{pad}SpawnCharacter({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
@@ -578,7 +578,8 @@ namespace Legacy
                     case StepKind.ShowBossHealthBar:
                         lines.Add($"{pad}ShowBossHealthBar({s.A}); // {EnemyName(s.A)}");
                         break;
-                    case StepKind.HideDecoration:
+                    case StepKind.FindCharacter:
+                case StepKind.HideDecoration:
                         lines.Add($"{pad}HideDecoration({s.A});");
                         break;
                     case StepKind.StoryFlag:
@@ -1165,7 +1166,6 @@ namespace Legacy
 
                 case StepKind.SetActiveNpc:
                 case StepKind.DespawnNpc:
-                case StepKind.FindCharacter:
                 case StepKind.WaitTouchPlayer:
                 case StepKind.ShowCharDamageEffect:
                 case StepKind.WalkToPosition:
@@ -1423,10 +1423,10 @@ namespace Legacy
 
                 case StepKind.PlayerVisible:
                     var visCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Enabled = !_readOnly };
-                    visCombo.Items.AddRange(new object[] { "Hide Player (0)", "Show Player (1)" });
+                    visCombo.Items.AddRange(new object[] { "0 - Begin Cutscene", "1 - End Cutscene" });
                     visCombo.SelectedIndex = s.A != 0 ? 1 : 0;
                     visCombo.SelectedIndexChanged += (_, _) => { s.A = visCombo.SelectedIndex; RefreshList(idx); EmitCode(); };
-                    AddRow("Visibility:", visCombo);
+                    AddRow("Cutscene:", visCombo);
                     break;
 
                 case StepKind.FadeScreen:
@@ -1498,10 +1498,12 @@ namespace Legacy
                         EmitCode();
                     };
                     AddRow("Opcode:", opCombo);
+                    OpcodeTable.ArgHints.TryGetValue(s.OpcodeName, out var hints);
                     for (int a = 0; a < s.Args.Length; a++)
                     {
                         int argIndex = a;
-                        AddRow($"Arg {a + 1}:", Num(s.Args[a], -32768, 65535, v => s.Args[argIndex] = v));
+                        string argLabel = hints != null && a < hints.Length ? $"{hints[a]}:" : $"Arg {a + 1}:";
+                        AddRow(argLabel, Num(s.Args[a], -32768, 65535, v => s.Args[argIndex] = v));
                     }
                     break;
             }
