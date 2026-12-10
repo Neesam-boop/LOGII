@@ -1,4 +1,4 @@
-using DrGero.IO;
+﻿using DrGero.IO;
 
 namespace DrGero.Engine
 {
@@ -116,7 +116,7 @@ namespace DrGero.Engine
             double cap = ReadStatCap(rom);
             double hp = start.MaxHp, ep = start.MaxEp;
             double[] st = [start.Str / 256.0, start.Pow / 256.0, start.End / 256.0];
-            int level0 = Enumerable.Range(0, MaxLevel).Last(i => exp[i] <= start.Exp) + 1;
+            int level0 = Enumerable.Range(0, MaxLevel).LastOrDefault(i => exp[i] <= start.Exp, 0) + 1;
             var rows = new List<(int, int, double, double, double[])>();
             for (int level = 1; level <= MaxLevel; level++)
             {

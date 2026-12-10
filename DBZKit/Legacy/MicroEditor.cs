@@ -317,6 +317,14 @@ namespace Legacy
                     {
                         if (line.Kind == DialogLineKind.Script)
                             steps.Add(new PayloadEditorForm.Step { IsScript = true, Text = Disassemble(line.ScriptBytes) });
+                        else if (line.Kind == DialogLineKind.Jump)
+                        {
+                            uint ptr = line.TargetSequenceAddress > 0 ? 0x08000000u | (uint)(line.TargetSequenceAddress & 0x00FFFFFF) : 0u;
+                            var raw = new byte[8];
+                            raw[2] = 5;
+                            BitConverter.GetBytes(ptr).CopyTo(raw, 4);
+                            steps.Add(new PayloadEditorForm.Step { RawEntry = raw, JumpTarget = line.TargetSequenceAddress & 0x00FFFFFF });
+                        }
                         else
                         {
                         {
