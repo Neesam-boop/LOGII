@@ -2199,6 +2199,10 @@ namespace Dragon_Radar
         // move after a story event and similar "remember what happened" logic live here. ----
         private const int MapNameScriptOffset = 0x0C, MusicScriptOffset = 0x24, VariationScriptOffset = 0x28, EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
+        private TabPage? _mapScriptsTabPage;
+        private Button? _tabMapNameBtn, _tabMusicBtn, _tabVariationBtn, _tabEntryBtn, _tabLeaveBtn, _tabJumpEditBtn;
+        private Label? _tabMapNameLbl, _tabMapScriptLbl, _tabMusicLbl, _tabVariationLbl, _tabEntryLbl, _tabLeaveLbl, _tabJumpLbl;
+        private ListBox? _tabJumpList;
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
         private readonly ToolStripDropDownButton _outgoingWarpsButton = new("Outgoing (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Doors, map edges, and scripts on this map that warp or load into another map" };
         private readonly ToolStripButton _pickCoordsButton = new("Pick X/Y") { CheckOnClick = true, DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click anywhere on the map to mark an X, Y location and copy it for scripts" };
@@ -2214,6 +2218,111 @@ namespace Dragon_Radar
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
         private readonly ToolStripMenuItem _mapNameScriptItem = new(), _musicScriptItem = new(), _variationScriptItem = new(), _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
 
+        private void BuildMapScriptsTab()
+        {
+            _mapScriptsTabPage = new TabPage("Map Scripts") { AutoScroll = true, Padding = new Padding(6) };
+            var stack = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(2),
+            };
+
+            (Button btn, Label lbl) AddScriptRow(string buttonText, Action onClick)
+            {
+                var btn = new Button
+                {
+                    Text = buttonText,
+                    Width = 185,
+                    Height = 28,
+                    Margin = new Padding(0, 6, 0, 2),
+                    Enabled = false,
+                };
+                btn.Click += (_, _) => onClick();
+                var lbl = new Label
+                {
+                    Text = "(no map open)",
+                    AutoSize = true,
+                    MaximumSize = new Size(185, 0),
+                    ForeColor = SystemColors.GrayText,
+                    Margin = new Padding(2, 0, 0, 4),
+                };
+                stack.Controls.Add(btn);
+                stack.Controls.Add(lbl);
+                return (btn, lbl);
+            }
+
+            (_tabMapNameBtn, _tabMapNameLbl) = AddScriptRow("Map Name...", () => EditMapScript(MapNameScriptOffset));
+
+            var mapScriptHeading = new Label
+            {
+                Text = "Map Script (Actors / Spawns)",
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                Margin = new Padding(0, 8, 0, 2),
+            };
+            _tabMapScriptLbl = new Label
+            {
+                Text = "(no map open)",
+                AutoSize = true,
+                MaximumSize = new Size(185, 0),
+                ForeColor = SystemColors.GrayText,
+                Margin = new Padding(2, 0, 0, 4),
+            };
+            stack.Controls.Add(mapScriptHeading);
+            stack.Controls.Add(_tabMapScriptLbl);
+
+            (_tabMusicBtn, _tabMusicLbl) = AddScriptRow("Music Script...", () => EditMapScript(MusicScriptOffset));
+            (_tabVariationBtn, _tabVariationLbl) = AddScriptRow("Variation Script...", () => EditMapScript(VariationScriptOffset));
+            (_tabEntryBtn, _tabEntryLbl) = AddScriptRow("Entry Map Script...", () => EditMapScript(EnterScriptOffset));
+            (_tabLeaveBtn, _tabLeaveLbl) = AddScriptRow("Leaving Map Script...", () => EditMapScript(LeaveScriptOffset));
+
+            _tabJumpLbl = new Label
+            {
+                Text = "Modify Jump 3 (Mode 5 Jumps: 0)",
+                AutoSize = true,
+                Font = new Font(Font, FontStyle.Bold),
+                Margin = new Padding(0, 10, 0, 2),
+            };
+            _tabJumpList = new ListBox
+            {
+                Width = 185,
+                Height = 140,
+                Margin = new Padding(0, 2, 0, 4),
+                IntegralHeight = false,
+            };
+            _tabJumpEditBtn = new Button
+            {
+                Text = "Modify Jump 3...",
+                Width = 185,
+                Height = 28,
+                Enabled = false,
+                Margin = new Padding(0, 0, 0, 6),
+            };
+            async void EditSelectedJump()
+            {
+                if (_tabJumpList == null || _tabJumpList.SelectedIndex < 0 || _tabJumpList.SelectedIndex >= _mode5JumpsCache.Count) return;
+                var jmp = _mode5JumpsCache[_tabJumpList.SelectedIndex];
+                await LaunchLegacyForSelectedEntity($"--kind=dialog --field=0x{jmp.PointerFieldOffset:X} --title=\"Mode 5 Jump 0x{0x08000000 | jmp.TargetAddress:X8}\"");
+            }
+            _tabJumpEditBtn.Click += (_, _) => EditSelectedJump();
+            _tabJumpList.DoubleClick += (_, _) => EditSelectedJump();
+            _tabJumpList.SelectedIndexChanged += (_, _) =>
+            {
+                if (_tabJumpEditBtn != null)
+                    _tabJumpEditBtn.Enabled = _tabJumpList.SelectedIndex >= 0 && _tabJumpList.SelectedIndex < _mode5JumpsCache.Count;
+            };
+
+            stack.Controls.Add(_tabJumpLbl);
+            stack.Controls.Add(_tabJumpList);
+            stack.Controls.Add(_tabJumpEditBtn);
+
+            _mapScriptsTabPage.Controls.Add(stack);
+            sidebarTabControl.Controls.Add(_mapScriptsTabPage);
+        }
+
         private void BuildMapScriptsMenu()
         {
             _mapNameScriptItem.Click += (_, _) => EditMapScript(MapNameScriptOffset);
@@ -2223,6 +2332,7 @@ namespace Dragon_Radar
             _leaveScriptItem.Click += (_, _) => EditMapScript(LeaveScriptOffset);
             _mapScriptsButton.DropDownItems.AddRange([_mapNameScriptItem, _musicScriptItem, _variationScriptItem, _enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
             _mapScriptsButton.ToolTipText = "The scripts this map runs for map name, music, variation selection, entering, and leaving";
+            BuildMapScriptsTab();
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
             _addScouterLogButton.Click += toolStrip_AddScouterLog_Click;
@@ -2230,18 +2340,17 @@ namespace Dragon_Radar
             viewportToolStrip.Items.Insert(addTrigIdx + 1, _addWarpButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 2, _addSavePointButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 3, _addScouterLogButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 4, _mapScriptsButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 5, _incomingWarpsButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 6, _outgoingWarpsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 4, _incomingWarpsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 5, _outgoingWarpsButton);
             _pickCoordsButton.CheckedChanged += (_, _) =>
             {
                 if (_pickCoordsButton.Checked)
                     statusLabel.Text = "Pick X/Y active: click anywhere on the map to mark X, Y.";
                 UpdateResizeCursor(Point.Empty);
             };
-            viewportToolStrip.Items.Insert(addTrigIdx + 7, _pickCoordsButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 8, _pickedCoordsMenu);
-            viewportToolStrip.Items.Insert(addTrigIdx + 9, _cursorCoordsLabel);
+            viewportToolStrip.Items.Insert(addTrigIdx + 6, _pickCoordsButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 7, _pickedCoordsMenu);
+            viewportToolStrip.Items.Insert(addTrigIdx + 8, _cursorCoordsLabel);
             _inGameViewButton.CheckedChanged += (_, _) =>
             {
                 mapPictureBox.Invalidate();
@@ -2250,12 +2359,12 @@ namespace Dragon_Radar
             _zoomOutButton.Click += (_, _) => StepZoom(-1);
             _zoomResetButton.Click += (_, _) => SetZoom(1f);
             _zoomInButton.Click += (_, _) => StepZoom(1);
-            viewportToolStrip.Items.Insert(addTrigIdx + 10, new ToolStripSeparator());
-            viewportToolStrip.Items.Insert(addTrigIdx + 11, _inGameViewButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 12, new ToolStripSeparator());
-            viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomOutButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomResetButton);
-            viewportToolStrip.Items.Insert(addTrigIdx + 15, _zoomInButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 9, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 10, _inGameViewButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 11, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 12, _zoomOutButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomResetButton);
+            viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomInButton);
             UpdateMapScriptsMenu();
         }
 
@@ -2295,6 +2404,21 @@ namespace Dragon_Radar
             _variationScriptItem.Text = "Variation script..." + State(VariationScriptOffset);
             _enterScriptItem.Text = "When entering this map..." + State(EnterScriptOffset);
             _leaveScriptItem.Text = "When leaving this map..." + State(LeaveScriptOffset);
+
+            foreach (var b in new[] { _tabMapNameBtn, _tabMusicBtn, _tabVariationBtn, _tabEntryBtn, _tabLeaveBtn })
+                if (b != null) b.Enabled = open;
+            if (_tabMapNameLbl != null) _tabMapNameLbl.Text = open ? State(MapNameScriptOffset, canBeStaticId: true).Trim() : "(no map open)";
+            if (_tabMapScriptLbl != null)
+            {
+                _tabMapScriptLbl.Text = open && _currentEntry != null
+                    ? (_currentEntry.MapScripts > 0 ? $"0x{0x08000000 | _currentEntry.MapScripts:X8} ({_currentEntry.ScriptCount} entries)" : "(none)")
+                    : "(no map open)";
+            }
+            if (_tabMusicLbl != null) _tabMusicLbl.Text = open ? State(MusicScriptOffset, canBeStaticId: true).Trim() : "(no map open)";
+            if (_tabVariationLbl != null) _tabVariationLbl.Text = open ? State(VariationScriptOffset).Trim() : "(no map open)";
+            if (_tabEntryLbl != null) _tabEntryLbl.Text = open ? State(EnterScriptOffset).Trim() : "(no map open)";
+            if (_tabLeaveLbl != null) _tabLeaveLbl.Text = open ? State(LeaveScriptOffset).Trim() : "(no map open)";
+
             UpdateIncomingWarpsMenu();
             _pickedMapPoint = null;
             UpdatePickedCoordsMenu();
@@ -2681,6 +2805,17 @@ namespace Dragon_Radar
 
             _mode5JumpsMenu.DropDownItems.Clear();
             _mode5JumpsMenu.Text = $"Mode 5 Jumps ({_mode5JumpsCache.Count})";
+            if (_tabJumpLbl != null) _tabJumpLbl.Text = $"Modify Jump 3 (Mode 5 Jumps: {_mode5JumpsCache.Count})";
+            if (_tabJumpList != null)
+            {
+                _tabJumpList.BeginUpdate();
+                _tabJumpList.Items.Clear();
+                foreach (var jmp in _mode5JumpsCache)
+                    _tabJumpList.Items.Add(jmp.Label);
+                _tabJumpList.EndUpdate();
+                if (_tabJumpEditBtn != null)
+                    _tabJumpEditBtn.Enabled = _tabJumpList.SelectedIndex >= 0 && _tabJumpList.SelectedIndex < _mode5JumpsCache.Count;
+            }
             if (_mode5JumpsCache.Count == 0)
             {
                 _mode5JumpsMenu.DropDownItems.Add(new ToolStripMenuItem("No Mode 5 jumps found.") { Enabled = false });

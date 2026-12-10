@@ -578,8 +578,7 @@ namespace Legacy
                     case StepKind.ShowBossHealthBar:
                         lines.Add($"{pad}ShowBossHealthBar({s.A}); // {EnemyName(s.A)}");
                         break;
-                    case StepKind.FindCharacter:
-                case StepKind.HideDecoration:
+                    case StepKind.HideDecoration:
                         lines.Add($"{pad}HideDecoration({s.A});");
                         break;
                     case StepKind.StoryFlag:
@@ -1299,6 +1298,7 @@ namespace Legacy
                         break;
                     }
 
+                case StepKind.FindCharacter:
                 case StepKind.HideDecoration:
                     {
                         var pic = MakePreviewBox();
