@@ -1578,10 +1578,7 @@ namespace Dragon_Radar
                     if (l.Kind == DrGero.Quests.DialogLineKind.Script)
                         _sideScriptEntries.Add(($"{prefix}[{idx++}] Script", FormatZenkaiScriptText(l.ScriptBytes)));
                     else
-                        _sideScriptEntries.Add(($"{prefix}[{idx++}] Speaker {l.CharacterId}: {l.Text.Replace("
-", " ").Trim()}", l.Text.Replace("
-", "
-")));
+                        _sideScriptEntries.Add(($"{prefix}[{idx++}] Speaker {l.CharacterId}: {l.Text.Replace("\n", " ").Trim()}", l.Text.Replace("\n", "\r\n")));
                 }
                 return;
             }
@@ -1651,9 +1648,7 @@ namespace Dragon_Radar
                             string msg = single.Lines.FirstOrDefault(l => l.Kind != DrGero.Quests.DialogLineKind.Script)?.Text ?? "";
                             string preview = msg.Replace("\n", " ").Trim();
                             if (preview.Length > 42) preview = preview[..39] + "...";
-                            _sideScriptEntries.Add(($"{prefix}[{slot}] Speaker {hdr[3]}: {preview}", msg.Replace("
-", "
-")));
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Speaker {hdr[3]}: {preview}", msg.Replace("\n", "\r\n")));
                             break;
                         }
                 }
