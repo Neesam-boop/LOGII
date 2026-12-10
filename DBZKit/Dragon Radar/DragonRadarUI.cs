@@ -1539,7 +1539,7 @@ namespace Dragon_Radar
                         }
                     case 0x02:
                         {
-                            string name = ZenkaiStepName(ins.StepIndex);
+                            string name = ZenkaiStepName(ins.StepIndex ?? -1);
                             string args = string.Join(", ", stack);
                             stack.Clear();
                             sb.AppendLine($"{name}({args});");
@@ -1664,7 +1664,7 @@ namespace Dragon_Radar
             _sideScriptStepsList.Items.Clear();
             _sideScriptDetailBox.Text = "";
 
-            if (entity == null || _rom == null)
+            if (entity is not { } ent || _rom == null)
             {
                 _sideScriptPanel.Visible = false;
                 return;
@@ -1674,28 +1674,28 @@ namespace Dragon_Radar
             bool isDialog = false;
             string condText = "";
 
-            if (entity.Kind == EntityKind.Trigger)
+            if (ent.Kind == EntityKind.Trigger)
             {
-                condText = IsMainListTrigger(entity)
-                    ? $"Check Flag: {DescribeTriggerCondition(entity.TypeId)}"
+                condText = IsMainListTrigger(ent)
+                    ? $"Check Flag: {DescribeTriggerCondition(ent.TypeId)}"
                     : "Check Flag: Always (layout trigger)";
-                if (ResolveTriggerScriptPayload(entity) is { } p)
+                if (ResolveTriggerScriptPayload(ent) is { } p)
                 {
                     scriptAddr = p.ScriptAddress;
-                    int rec = TriggerRecordAddress(entity);
+                    int rec = TriggerRecordAddress(ent);
                     uint handler = rec > 0 ? (uint)BitConverter.ToInt32(_rom.ReadBytesAt(rec, 4), 0) : 0;
                     isDialog = handler != TriggerScriptHandler && DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, p.ScriptAddress);
                 }
             }
-            else if (entity.Kind == EntityKind.Object && ResolveObjectScriptPayload(entity) is { } objP)
+            else if (ent.Kind == EntityKind.Object && ResolveObjectScriptPayload(ent) is { } objP)
             {
                 scriptAddr = objP.ScriptAddress;
                 isDialog = DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, objP.ScriptAddress);
                 condText = "Object pickup script / dialogue";
             }
-            else if (entity.Kind == EntityKind.Item && entity.SourceAddress > 0)
+            else if (ent.Kind == EntityKind.Item && ent.SourceAddress > 0)
             {
-                _rom.PushPosition(entity.SourceAddress + 0xC);
+                _rom.PushPosition(ent.SourceAddress + 0xC);
                 int a = _rom.ReadPointer();
                 _rom.PopPosition();
                 if (a > 0)
@@ -1705,9 +1705,9 @@ namespace Dragon_Radar
                     condText = "Map item script / dialogue";
                 }
             }
-            else if (entity.Kind == EntityKind.Character && IsTalkableNpc(entity) && entity.SourceAddress > 0)
+            else if (ent.Kind == EntityKind.Character && IsTalkableNpc(ent) && ent.SourceAddress > 0)
             {
-                _rom.PushPosition(entity.SourceAddress + 0xC);
+                _rom.PushPosition(ent.SourceAddress + 0xC);
                 int a = _rom.ReadPointer();
                 _rom.PopPosition();
                 if (a > 0)
@@ -1717,9 +1717,9 @@ namespace Dragon_Radar
                     condText = "Talkable NPC dialogue";
                 }
             }
-            else if (entity.Kind is EntityKind.Enemy or EntityKind.Character && entity.SourceAddress > 0)
+            else if (ent.Kind is EntityKind.Enemy or EntityKind.Character && ent.SourceAddress > 0)
             {
-                int actionObj = EnemyRecords.ActionObject(_rom, entity.SourceAddress);
+                int actionObj = EnemyRecords.ActionObject(_rom, ent.SourceAddress);
                 if (actionObj > 0 && actionObj + 8 <= _rom.Length)
                 {
                     int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
@@ -3152,7 +3152,6 @@ namespace Dragon_Radar
             {
                 _previewScriptButton.Text = "Preview Script";
                 _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled;
-            UpdateSideScriptPanel(entity);
             }
             if (status != null) statusLabel.Text = status;
             mapPictureBox.Invalidate();
@@ -6723,6 +6722,7 @@ namespace Dragon_Radar
             if (_previewScriptButton != null && !_previewRunning)
                 _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled
                     || (entity.Kind is EntityKind.Character or EntityKind.Enemy && FindMapMovesForChar(entity.TypeId).Count > 0);
+            UpdateSideScriptPanel(entity);
         }
 
         private void toolStrip_OpenROM_Click(object sender, EventArgs e)
