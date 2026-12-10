@@ -220,7 +220,7 @@ namespace Legacy
             AddBtn("Fly To", () => new VisualStep { Kind = StepKind.FlyToPosition, A = 128, B = 88, C = 200 });
             AddBtn("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 1 });
             AddBtn("Disappear", () => new VisualStep { Kind = StepKind.DespawnNpc, A = 60 });
-            AddBtn("Find Char", () => new VisualStep { Kind = StepKind.FindCharacter, A = 0 });
+            AddBtn("Show Decor", () => new VisualStep { Kind = StepKind.FindCharacter, A = 0 });
             AddBtn("Spawn Char", () => new VisualStep { Kind = StepKind.SpawnCharacter, A = 44, B = 45, C = 767 });
             AddBtn("Set Pos Instant", () => new VisualStep { Kind = StepKind.SetPositionInstant, A = 0, B = 121, C = 108 });
             AddBtn("Set Velocity", () => new VisualStep { Kind = StepKind.SetVelocity, A = 71, B = 0, C = 0 });
@@ -235,7 +235,7 @@ namespace Legacy
             AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
             AddBtn("Boss HP Bar", () => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = 48 });
             AddBtn("Scouter Entry", () => new VisualStep { Kind = StepKind.RegisterScouter, A = 0 });
-            AddBtn("Remove Decor", () => new VisualStep { Kind = StepKind.HideDecoration, A = 0 });
+            AddBtn("Hide Decor", () => new VisualStep { Kind = StepKind.HideDecoration, A = 0 });
             AddBtn("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 });
             AddBtn("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 });
             AddBtn("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 });
@@ -246,7 +246,7 @@ namespace Legacy
             AddBtn("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 });
             AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true });
             AddBtn("Wait", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 });
-            AddBtn("Player Show/Hide", () => new VisualStep { Kind = StepKind.PlayerVisible, A = 1 });
+            AddBtn("Cutscene", () => new VisualStep { Kind = StepKind.PlayerVisible, A = 1 });
             AddBtn("Fade Screen", () => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = 4 });
             AddBtn("Camera", () => new VisualStep { Kind = StepKind.Camera, A = 0, B = 0, C = 4, Flag = false });
             AddBtn("If ...", () => new VisualStep { Kind = StepKind.IfStart, A = 0, B = 0 });
@@ -403,7 +403,7 @@ namespace Legacy
             StepKind.FlyToPosition => $"Fly To: {CharName(s.A)}  ->  ({s.B}, {s.C})",
             StepKind.SetFacing => $"Set Facing: {CharName(s.A)}  ->  {DirName(s.B)}",
             StepKind.DespawnNpc => $"Disappear Character: {CharName(s.A)}",
-            StepKind.FindCharacter => $"Find Character: {CharName(s.A)}",
+            StepKind.FindCharacter => $"Show Decoration: #{s.A}",
             StepKind.SpawnCharacter => $"Spawn Character: {CharName(s.A)} at ({s.B}, {s.C})",
             StepKind.SetPositionInstant => $"Set Pos Instant: {CharName(s.A)} -> ({s.B}, {s.C})",
             StepKind.SetVelocity => $"Set Velocity: {CharName(s.A)} -> ({s.B}, {s.C})",
@@ -418,7 +418,7 @@ namespace Legacy
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
             StepKind.RegisterScouter => $"Register Scouter: {ScouterName(s.A)}",
             StepKind.ShowBossHealthBar => $"Boss Health Bar: {EnemyName(s.A)}",
-            StepKind.HideDecoration => $"Remove Decoration: #{s.A}",
+            StepKind.HideDecoration => $"Hide Decoration: #{s.A}",
             StepKind.StoryFlag => s.B switch
             {
                 0 => $"Set Story Flag {s.A}",
@@ -776,8 +776,8 @@ namespace Legacy
                 if (ifM.Success)
                 {
                     string cond = ifM.Groups[1].Value.Trim();
-                    var fSet = Regex.Match(cond, @"^StoryFlag\s*\(\s*(\d+)\s*\)$");
-                    var fNot = Regex.Match(cond, @"^StoryFlagNot\s*\(\s*(\d+)\s*\)$");
+                    var fSet = Regex.Match(cond, @"^(?:StoryFlag|StackTestStoryFlag)\s*\(\s*(\d+)\s*\)$");
+                    var fNot = Regex.Match(cond, @"^(?:StoryFlagNot|StackTestStoryFlagNot)\s*\(\s*(\d+)\s*\)$");
                     if (fSet.Success)
                         _steps.Add(new VisualStep { Kind = StepKind.IfStart, A = int.Parse(fSet.Groups[1].Value), B = 0 });
                     else if (fNot.Success)
@@ -797,7 +797,8 @@ namespace Legacy
                 var callM = Regex.Match(line, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*;$");
                 if (!callM.Success) { HasUnparsedCode = true; continue; }
 
-                string name = callM.Groups[1].Value;
+                string rawName = callM.Groups[1].Value;
+                string name = OpcodeTable.NameMap.TryGetValue(rawName, out var canonicalOp) ? canonicalOp.Name : rawName;
                 var argsRaw = callM.Groups[2].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 int[] args = new int[argsRaw.Length];
                 bool allInts = true;
@@ -845,6 +846,7 @@ namespace Legacy
                     ("WarpToMapWithSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
                     ("LoadMapWithSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
                     ("WarpToMapNoSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = false },
+                    ("LoadMapNoSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = false },
                     ("WaitFrames", 1) => new VisualStep { Kind = StepKind.WaitFrames, A = args[0] },
                     ("SetCutsence", 1) => new VisualStep { Kind = StepKind.PlayerVisible, A = args[0] },
                     ("FadeOut", 1) => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = args[0] },

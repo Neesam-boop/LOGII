@@ -218,8 +218,10 @@ namespace Legacy
             else
             {
                 rom.PushPosition(field);
-                int address = rom.ReadPointer(); // plain file offset (0 = nothing there yet)
+                uint rawPointer = (uint)rom.ReadInt();
                 rom.PopPosition();
+                // Only 0x08xxxxxx-0x09xxxxxx values are ROM pointers; smaller values (e.g. static MapNameIndex/MusicId) are plain IDs, not file offsets.
+                int address = rawPointer is >= 0x08000000 and < 0x0A000000 ? (int)(rawPointer & 0x01FFFFFF) : 0;
                 if (address >= rom.Length)
                 {
                     MessageBox.Show($"The value at 0x{field:X} doesn't point inside the ROM (0x{address:X}), so there is no script or dialogue here to edit.", title);
@@ -254,7 +256,10 @@ namespace Legacy
                 string? tableProblem = null;
                 if (address <= 0)
                 {
-                    steps.Add(new PayloadEditorForm.Step { IsScript = true }); // nothing yet -- start with an empty script
+                    string initialText = (kind == "script" && rawPointer != 0 && rawPointer < 0x08000000)
+                        ? $"// Currently static ID {rawPointer} (0x{rawPointer:X}). Applying replaces it with this script.\r\nreturn {rawPointer};\r\n"
+                        : string.Empty;
+                    steps.Add(new PayloadEditorForm.Step { IsScript = true, Text = initialText }); // nothing yet -- start with an empty/seed script
                 }
                 else if (isSequence && DialogTableReader.Read(rom, address, out tableProblem) is { } table)
                 {

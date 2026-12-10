@@ -87,7 +87,7 @@
             { 80, "EnableCharToParty" },
             { 81, "DisableCharToParty" },
             { 82, "EnableCharTransformation" },
-            { 83, "SetCharacterFlag_Dynamic" },
+            { 83, "SetCharacterSpecialAttack" },
             { 84, "TriggerMapEvent" },
             { 85, "ShowBossHealthBar" },
             { 86, "SetCutsence" },
