@@ -1918,7 +1918,7 @@ namespace Dragon_Radar
             }
             Cell("HP", _enemyHp); Cell("STR", _enemyStr);
             Cell("POW", _enemyPow); Cell("END", _enemyEnd);
-            _enemyBossBar = new CheckBox { Text = "Boss HP bar (hides small bar; call DrawBossHealthBar(spriteId) in script for top-right bar)", AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 6, 0, 0) };
+            _enemyBossBar = new CheckBox { Text = "Boss HP bar (top-right bar on map entry; hides small bar)", AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 6, 0, 0) };
             _enemyStayStanding = new CheckBox { Text = "Stay standing at 0 HP (run dialog/script instead of exploding)", AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
             var apply = new Button { Text = "Apply to this enemy", AutoSize = true };
             apply.Click += (_, _) => ApplySelectedEnemyStats();
@@ -2007,7 +2007,11 @@ namespace Dragon_Radar
                     End = (int)_enemyEnd.Value, Exp = _enemyExp.Value, // 0 in Exact mode
                 });
                 if (_enemyBossBar.Enabled)
+                {
                     EnemyStats.SetDefeatFlags(_rom, _game.Config, index, _enemyBossBar.Checked, _enemyStayStanding.Checked);
+                    if (_currentEntry != null && CurrentMapEntryAddress() is int mapEntryAddr)
+                        EnemyStats.SetEntryScriptBossBar(_rom, _currentEntry, mapEntryAddr, entity.TypeId, _enemyBossBar.Checked);
+                }
                 _dirty = true;
                 string expText = _enemyExp.IsExact ? $" It gives exactly {_enemyExp.ExactAmount:N0} EXP at every level." : "";
                 statusLabel.Text = (index != s.Index

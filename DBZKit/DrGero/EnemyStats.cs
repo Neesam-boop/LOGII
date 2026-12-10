@@ -1,4 +1,4 @@
-using DrGero.IO;
+﻿using DrGero.IO;
 using DrGero.Types;
 using Game = DrGero.Config.Game;
 
@@ -215,6 +215,70 @@ namespace DrGero
         }
 
         public static void SetBoss(ROM rom, Game game, int index, bool boss) => SetDefeatFlags(rom, game, index, boss, boss);
+
+        public static void SetEntryScriptBossBar(ROM rom, MapEntry entry, int mapEntryAddress, int spriteId, bool enable)
+        {
+            if (mapEntryAddress <= 0 || mapEntryAddress + 0x38 > rom.Length || spriteId < 0) return;
+
+            static byte[] PushInt(int v)
+            {
+                if (v is >= 0 and <= 255) return [0x00, (byte)v];
+                var bytes = new List<byte> { 0x01 };
+                uint u = unchecked((uint)v);
+                do
+                {
+                    byte b = (byte)(u & 0x7F);
+                    u >>= 7;
+                    if (u != 0) b |= 0x80;
+                    bytes.Add(b);
+                } while (u != 0);
+                return bytes.ToArray();
+            }
+
+            byte[] push = PushInt(spriteId);
+            byte[] drawCall = [.. push, 0x02, 85]; // DrawBossHealthBar(spriteId)
+            byte[] block = [.. push, 0x02, 29, 0x13, (byte)drawCall.Length, .. drawCall]; // if (FindCharacterEntity(spriteId)) DrawBossHealthBar(spriteId);
+
+            uint rawPtr = (uint)U32(rom, mapEntryAddress + 0x30);
+            int old = rawPtr is >= 0x08000000u and < 0x0A000000u ? (int)(rawPtr & 0x01FFFFFFu) : -1;
+            if (old >= rom.Length) old = -1;
+
+            if (enable)
+            {
+                byte[] rest = [0x11];
+                if (old >= 0)
+                {
+                    int len = DrGero.Rendering.LevelGates.ScriptLength(rom.RawBytes, old);
+                    if (len <= 0) return;
+                    rest = rom.ReadBytesAt(old, len);
+                    if (rest.AsSpan().IndexOf(drawCall) >= 0) return; // already calls DrawBossHealthBar(spriteId)
+                }
+                byte[] combined = [.. block, .. rest];
+                int at = rom.AllocateFreeSpace(combined.Length);
+                rom.WriteBytesAt(at, combined);
+                rom.PatchInt32(mapEntryAddress + 0x30, unchecked((int)(0x08000000u | (uint)at)));
+                entry.RefreshFrom(rom, mapEntryAddress);
+            }
+            else if (old >= 0)
+            {
+                int len = DrGero.Rendering.LevelGates.ScriptLength(rom.RawBytes, old);
+                if (len <= block.Length) return;
+                byte[] existing = rom.ReadBytesAt(old, len);
+                if (!existing.AsSpan(0, block.Length).SequenceEqual(block)) return;
+                byte[] rest = existing[block.Length..];
+                if (rest.Length == 1 && rest[0] == 0x11)
+                {
+                    rom.PatchInt32(mapEntryAddress + 0x30, 0);
+                }
+                else
+                {
+                    int at = rom.AllocateFreeSpace(rest.Length);
+                    rom.WriteBytesAt(at, rest);
+                    rom.PatchInt32(mapEntryAddress + 0x30, unchecked((int)(0x08000000u | (uint)at)));
+                }
+                entry.RefreshFrom(rom, mapEntryAddress);
+            }
+        }
 
         public const int MaxLevel = 50;
 
