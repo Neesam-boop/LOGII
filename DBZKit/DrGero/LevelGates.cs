@@ -683,8 +683,6 @@ namespace DrGero.Rendering
 
             if (entry != null && mapEntryAddress > 0 && newItems.Any(x => x.GraphicId >= 0))
             {
-                if (entry.ItemCount + newItems.Count(x => x.GraphicId >= 0) > 255)
-                    throw new InvalidOperationException("This map already has too many items to add barrier items (max 255).");
                 var items = new List<byte>(entry.MapItems == 0 || entry.ItemCount == 0 ? Array.Empty<byte>() : rom.ReadBytesAt(entry.MapItems, entry.ItemCount * 4));
                 int added = 0;
                 foreach (var (gid, rect) in newItems)
