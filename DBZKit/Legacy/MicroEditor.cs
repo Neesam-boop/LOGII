@@ -34,7 +34,7 @@ namespace Legacy
             int layoutOffset = 0;
             if (Arg("--layout") is { } lay && int.TryParse(lay.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? lay[2..] : lay, System.Globalization.NumberStyles.HexNumber, null, out int lo)) layoutOffset = lo;
             int? condField = null;
-            if (Arg("--cond-field") is { } cf && int.TryParse(cf.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? cf[2..] : cf, System.Globalization.NumberStyles.HexNumber, null, out int cfo) && cfo > 0 && cfo + 4 <= rom.Length)
+            if (Arg("--cond-field") is { } cf && int.TryParse(cf.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? cf[2..] : cf, System.Globalization.NumberStyles.HexNumber, null, out int cfo) && cfo > 0)
                 condField = cfo;
 
             static string MakeConditionEditable(string text)
@@ -448,7 +448,7 @@ namespace Legacy
             }
 
             (int Mode, int FlagId, string? CustomLabel, Func<int, int, string?> Save)? condConfig = null;
-            if (condField is { } cfAddr)
+            if (condField is { } cfAddr && cfAddr > 0 && cfAddr + 4 <= rom.Length)
             {
                 rom.PushPosition(cfAddr);
                 uint rawCond = (uint)rom.ReadInt();
