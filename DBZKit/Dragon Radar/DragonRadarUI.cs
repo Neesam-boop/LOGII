@@ -1618,8 +1618,7 @@ namespace Dragon_Radar
                     case 0 when entry + 3 < _rom.Length:
                         {
                             string code = FormatZenkaiScriptText(_rom.ReadBytesAt(entry + 3, Math.Min(512, _rom.Length - (entry + 3))));
-                            string firstLine = code.Split('
-')[0].Trim();
+                            string firstLine = code.Split('\n')[0].Trim();
                             _sideScriptEntries.Add(($"{prefix}[{slot}] Script: {firstLine}", code));
                             break;
                         }
@@ -1650,8 +1649,7 @@ namespace Dragon_Radar
                         {
                             var single = DrGero.Quests.DialogReader.Read(_rom, addr + slot * 4);
                             string msg = single.Lines.FirstOrDefault(l => l.Kind != DrGero.Quests.DialogLineKind.Script)?.Text ?? "";
-                            string preview = msg.Replace("
-", " ").Trim();
+                            string preview = msg.Replace("\n", " ").Trim();
                             if (preview.Length > 42) preview = preview[..39] + "...";
                             _sideScriptEntries.Add(($"{prefix}[{slot}] Speaker {hdr[3]}: {preview}", msg.Replace("
 ", "
