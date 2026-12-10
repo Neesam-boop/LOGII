@@ -2197,7 +2197,7 @@ namespace Dragon_Radar
         // ---- map scripts: MapEntry +0x30 runs every time the map loads (Map_LoadInternal / Map_LoadCutscene, skipped when 0),
         // +0x34 runs as the player leaves it (read from the outgoing map before the new one loads). Gates that stay open, NPCs that
         // move after a story event and similar "remember what happened" logic live here. ----
-        private const int VariationScriptOffset = 0x28, EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
+        private const int MapNameScriptOffset = 0x0C, MusicScriptOffset = 0x24, VariationScriptOffset = 0x28, EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
         private readonly ToolStripDropDownButton _outgoingWarpsButton = new("Outgoing (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Doors, map edges, and scripts on this map that warp or load into another map" };
@@ -2212,15 +2212,17 @@ namespace Dragon_Radar
         private readonly ToolStripButton _addSavePointButton = new("Add Save Point") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new save point trigger (0x08010AC7)" };
         private readonly ToolStripButton _addScouterLogButton = new("Add Scouter Log") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new Scouter log screen trigger (0x080191CB)" };
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
-        private readonly ToolStripMenuItem _variationScriptItem = new(), _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
+        private readonly ToolStripMenuItem _mapNameScriptItem = new(), _musicScriptItem = new(), _variationScriptItem = new(), _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
 
         private void BuildMapScriptsMenu()
         {
+            _mapNameScriptItem.Click += (_, _) => EditMapScript(MapNameScriptOffset);
+            _musicScriptItem.Click += (_, _) => EditMapScript(MusicScriptOffset);
             _variationScriptItem.Click += (_, _) => EditMapScript(VariationScriptOffset);
             _enterScriptItem.Click += (_, _) => EditMapScript(EnterScriptOffset);
             _leaveScriptItem.Click += (_, _) => EditMapScript(LeaveScriptOffset);
-            _mapScriptsButton.DropDownItems.AddRange([_variationScriptItem, _enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
-            _mapScriptsButton.ToolTipText = "The scripts this map runs for variation selection, entering, and leaving";
+            _mapScriptsButton.DropDownItems.AddRange([_mapNameScriptItem, _musicScriptItem, _variationScriptItem, _enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
+            _mapScriptsButton.ToolTipText = "The scripts this map runs for map name, music, variation selection, entering, and leaving";
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
             _addScouterLogButton.Click += toolStrip_AddScouterLog_Click;
@@ -2266,11 +2268,30 @@ namespace Dragon_Radar
             return p is >= 0x08000000 and < 0x0A000000 ? (int)(p & 0x01FFFFFF) : 0;
         }
 
+        private uint MapScriptRawValue(int offset)
+        {
+            if (_rom == null || CurrentMapEntryAddress() is not int entry) return 0;
+            _rom.PushPosition(entry + offset);
+            uint raw = (uint)_rom.ReadInt();
+            _rom.PopPosition();
+            return raw;
+        }
+
         private void UpdateMapScriptsMenu()
         {
             bool open = _rom != null && _currentEntry != null;
             _mapScriptsButton.Enabled = open;
-            string State(int offset) => !open ? "" : MapScriptPointer(offset) is int p and > 0 ? $"  (0x{0x08000000 | p:X8})" : "  (none -- add one)";
+            string State(int offset, bool canBeStaticId = false)
+            {
+                if (!open) return "";
+                if (MapScriptPointer(offset) is int p and > 0)
+                    return $"  (0x{0x08000000 | p:X8})";
+                if (canBeStaticId)
+                    return $"  (static ID {MapScriptRawValue(offset)})";
+                return "  (none -- add one)";
+            }
+            _mapNameScriptItem.Text = "Map name script..." + State(MapNameScriptOffset, canBeStaticId: true);
+            _musicScriptItem.Text = "Music script..." + State(MusicScriptOffset, canBeStaticId: true);
             _variationScriptItem.Text = "Variation script..." + State(VariationScriptOffset);
             _enterScriptItem.Text = "When entering this map..." + State(EnterScriptOffset);
             _leaveScriptItem.Text = "When leaving this map..." + State(LeaveScriptOffset);
@@ -2284,6 +2305,8 @@ namespace Dragon_Radar
             if (_rom == null || _currentEntry == null || CurrentMapEntryAddress() is not int entry) return;
             string when = offset switch
             {
+                MapNameScriptOffset => "map name",
+                MusicScriptOffset => "music",
                 VariationScriptOffset => "variation",
                 EnterScriptOffset => "enter",
                 _ => "leave",
