@@ -2197,7 +2197,7 @@ namespace Dragon_Radar
         // ---- map scripts: MapEntry +0x30 runs every time the map loads (Map_LoadInternal / Map_LoadCutscene, skipped when 0),
         // +0x34 runs as the player leaves it (read from the outgoing map before the new one loads). Gates that stay open, NPCs that
         // move after a story event and similar "remember what happened" logic live here. ----
-        private const int EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
+        private const int VariationScriptOffset = 0x28, EnterScriptOffset = 0x30, LeaveScriptOffset = 0x34;
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
         private readonly ToolStripDropDownButton _outgoingWarpsButton = new("Outgoing (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Doors, map edges, and scripts on this map that warp or load into another map" };
@@ -2212,14 +2212,15 @@ namespace Dragon_Radar
         private readonly ToolStripButton _addSavePointButton = new("Add Save Point") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new save point trigger (0x08010AC7)" };
         private readonly ToolStripButton _addScouterLogButton = new("Add Scouter Log") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new Scouter log screen trigger (0x080191CB)" };
         private readonly ToolStripButton _addWarpButton = new("Add Warp") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Click and drag on the map to place a new door/warp trigger (0x0800C233)" };
-        private readonly ToolStripMenuItem _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
+        private readonly ToolStripMenuItem _variationScriptItem = new(), _enterScriptItem = new(), _leaveScriptItem = new(), _mode5JumpsMenu = new("Mode 5 Jumps (0)");
 
         private void BuildMapScriptsMenu()
         {
+            _variationScriptItem.Click += (_, _) => EditMapScript(VariationScriptOffset);
             _enterScriptItem.Click += (_, _) => EditMapScript(EnterScriptOffset);
             _leaveScriptItem.Click += (_, _) => EditMapScript(LeaveScriptOffset);
-            _mapScriptsButton.DropDownItems.AddRange([_enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
-            _mapScriptsButton.ToolTipText = "The scripts this map runs when you enter and leave it";
+            _mapScriptsButton.DropDownItems.AddRange([_variationScriptItem, _enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
+            _mapScriptsButton.ToolTipText = "The scripts this map runs for variation selection, entering, and leaving";
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
             _addScouterLogButton.Click += toolStrip_AddScouterLog_Click;
@@ -2270,6 +2271,7 @@ namespace Dragon_Radar
             bool open = _rom != null && _currentEntry != null;
             _mapScriptsButton.Enabled = open;
             string State(int offset) => !open ? "" : MapScriptPointer(offset) is int p and > 0 ? $"  (0x{0x08000000 | p:X8})" : "  (none -- add one)";
+            _variationScriptItem.Text = "Variation script..." + State(VariationScriptOffset);
             _enterScriptItem.Text = "When entering this map..." + State(EnterScriptOffset);
             _leaveScriptItem.Text = "When leaving this map..." + State(LeaveScriptOffset);
             UpdateIncomingWarpsMenu();
@@ -2280,7 +2282,12 @@ namespace Dragon_Radar
         private async void EditMapScript(int offset)
         {
             if (_rom == null || _currentEntry == null || CurrentMapEntryAddress() is not int entry) return;
-            string when = offset == EnterScriptOffset ? "enter" : "leave";
+            string when = offset switch
+            {
+                VariationScriptOffset => "variation",
+                EnterScriptOffset => "enter",
+                _ => "leave",
+            };
             string title = $"Z{_currentEntry.Zone} A{_currentEntry.Area} {when} script";
             await LaunchLegacyForSelectedEntity($"--kind=script --field=0x{entry + offset:X} --title=\"{title}\"");
         }
