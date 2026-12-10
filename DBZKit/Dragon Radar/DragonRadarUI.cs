@@ -118,6 +118,7 @@ namespace Dragon_Radar
             npcListView.MouseUp += npcListView_MouseUp;
             BuildViewportPanel();
             BuildMapEntitiesBrowserPanel();
+            BuildBreakableBoulderItemButton();
             mapPictureBox.Paint += DrawViewportOverlay; // after mapPictureBox_Paint so it draws on top
             BuildEditorTab();
         }
@@ -1474,6 +1475,39 @@ namespace Dragon_Radar
                 return $"{b.Width}x{b.Height}:{Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(bytes))}";
             }
             finally { b.UnlockBits(data); }
+        }
+
+        private void BuildBreakableBoulderItemButton()
+        {
+            var btn = new Button
+            {
+                Text = "Place Breakable Boulder",
+                Dock = DockStyle.Bottom,
+                Height = 28,
+            };
+            btn.Click += (_, _) => StartPlacingBreakableBoulder();
+            itemsTabPage.Controls.Add(btn);
+        }
+
+        private void StartPlacingBreakableBoulder()
+        {
+            if (_rom == null || _currentEntry == null) return;
+            var boulder = _selectedDecorKind
+                ?? _decorListView?.Items.Cast<ListViewItem>()
+                    .Select(it => it.Tag as DecorKind)
+                    .FirstOrDefault(k => k != null && k.Label.Contains("gate rock"))
+                ?? _decorListView?.Items.Cast<ListViewItem>()
+                    .Select(it => it.Tag as DecorKind)
+                    .FirstOrDefault(k => k != null);
+            if (boulder == null)
+            {
+                MessageBox.Show("No boulder decoration was found on this map or in the ROM.", "Breakable Boulder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            CancelAllPlacement();
+            _decorAddItemCheck.Checked = true;
+            _placingDecoration = boulder;
+            statusLabel.Text = $"Placing Breakable Boulder ({boulder.Label}) -- click the map to place it (Esc to cancel). Save ROM to write its drop script.";
         }
 
         private void BuildDecorTab()

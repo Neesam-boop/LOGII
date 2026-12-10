@@ -1,4 +1,4 @@
-﻿using DrGero.IO;
+using DrGero.IO;
 using DrGero.Types;
 using static DrGero.Types.MapEntry;
 
@@ -690,9 +690,14 @@ namespace DrGero.Rendering
                 foreach (var (gid, rect) in newItems)
                 {
                     if (gid < 0) continue;
-                    var hit = new List<byte> { 0x00, 47, 0x02, 46 }; // PlayAudio(47)
-                    hit.AddRange(PushRect(rect)); hit.AddRange(new byte[] { 0x02, 71 });
-                    hit.AddRange(PushRect(rect)); hit.AddRange(new byte[] { 0x02, 117, 0x11 });
+                    // Authentic in-game breakable boulder script: PlayAudio(47); SpawnItem(14);
+                    // (BarrierItemHandler handles solid collision & breaking; no SetRectPassable needed.)
+                    var hit = new List<byte>
+                    {
+                        0x00, 47, 0x02, 46, // PlayAudio(47);
+                        0x00, 14, 0x02, 92, // SpawnItem(14);
+                        0x11                // END
+                    };
                     int hitAt = rom.AllocateFreeSpace(hit.Count);
                     rom.WriteBytesAt(hitAt, hit.ToArray());
 
@@ -705,7 +710,6 @@ namespace DrGero.Rendering
                     rom.WriteBytesAt(itemAt, item.ToArray());
 
                     items.AddRange(BitConverter.GetBytes(0x08000000 | itemAt));
-                    SetRectPassable(rom, layoutOffset, rect, false);
                     added++;
                 }
                 int itemsAt = rom.AllocateFreeSpace(items.Count);
