@@ -5038,15 +5038,21 @@ namespace Dragon_Radar
                 var ent = _currentEntities[captured];
                 if (ent.Kind is EntityKind.Character or EntityKind.Enemy)
                 {
-                    // NPCs and enemies get separate entries for what they SAY and for when they appear. All of these work on an
-                    // entity you just placed -- the first edit writes it into the ROM (MaterializeSelected).
+                    // NPCs and enemies get separate entries for what they SAY/DO and for when they appear (Check Flag).
                     bool talkable = IsTalkableNpc(ent);
                     if (ent.Kind == EntityKind.Enemy)
-                        menu.Items.Add($"Edit {Name(captured)} action (dialogue / script)...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(dialogue: false); });
-                    // A talkable NPC's dialogue is edited from the Quest / Idle Dialogue windows above.
+                    {
+                        menu.Items.Add($"Edit {Name(captured)} script / dialogue...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(dialogue: false); });
+                        if (ent.SourceAddress > 0)
+                            menu.Items.Add($"Edit {Name(captured)} check flag (spawn)...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(condition: true); });
+                    }
 
                     if (ent.Kind == EntityKind.Character)
-                        menu.Items.Add($"Edit {Name(captured)} script (spawn condition)...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(); });
+                    {
+                        if (talkable)
+                            menu.Items.Add($"Edit {Name(captured)} dialogue...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(dialogue: true); });
+                        menu.Items.Add($"Edit {Name(captured)} check flag (spawn)...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(condition: true); });
+                    }
 
                     if (!talkable)
                         menu.Items.Add($"Add a dialogue trigger over {Name(captured)}...", null, (_, _) => { SelectEntity(captured); AddDialogueTriggerForSelected(); });
@@ -5061,7 +5067,7 @@ namespace Dragon_Radar
                             ? $"{who}Appears when {DescribeTriggerCondition(ent.TypeId)}"
                             : $"{who}Always present (map layout trigger, no condition)") { Enabled = false });
                         if (mainList)
-                            menu.Items.Add($"Edit {Name(captured)} condition...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(condition: true); });
+                            menu.Items.Add($"Edit {Name(captured)} check flag...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(condition: true); });
                         foreach (var target in FindWarps(ent))
                         {
                             var t = target;
@@ -5070,10 +5076,14 @@ namespace Dragon_Radar
                         if (ReadDoorWarp(ent) != null)
                         {
                             menu.Items.Add($"Edit {Name(captured)} warp destination...", null, (_, _) => { SelectEntity(captured); EditDoorWarp(captured); });
-                            continue; // a door has no script; its "code" is the destination above
+                            continue; // a door has no script; its payload is the destination above
                         }
                     }
-                    menu.Items.Add($"Edit {Name(captured)} code...", null, (_, _) =>
+                    else if (ent.SourceAddress > 0)
+                    {
+                        menu.Items.Add($"Edit {Name(captured)} check flag...", null, (_, _) => { SelectEntity(captured); EditSelectedPayload(condition: true); });
+                    }
+                    menu.Items.Add($"Edit {Name(captured)} script / dialogue...", null, (_, _) =>
                     {
                         SelectEntity(captured);
                         EditSelectedPayload();
@@ -6306,11 +6316,11 @@ namespace Dragon_Radar
                     lines.Add("");
                     // Works before saving too: the first edit writes the pending entity into the ROM (MaterializeSelected).
                     {
-                        editScriptButton.Enabled = true; // edits the spawn condition
+                        if (_setCheckFlagButton != null) { _setCheckFlagButton.Visible = true; _setCheckFlagButton.Enabled = true; }
                         if (IsTalkableNpc(entity))
                         {
                             editDialogueButton.Enabled = true;
-                            lines.Add("Talkable NPC: solid, and talking to it opens the dialogue at record+0xC. Edit Dialogue changes what it says; Edit Script changes when it appears.");
+                            lines.Add("Talkable NPC: solid, and talking to it opens the dialogue at record+0xC. Edit Dialogue changes what it says; Edit Check Flag changes when it appears.");
                         }
                         else
                         {
