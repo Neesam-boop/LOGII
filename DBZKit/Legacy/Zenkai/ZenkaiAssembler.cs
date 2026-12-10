@@ -189,7 +189,7 @@ namespace Legacy.Zenkai
                         if (!OpcodeTable.TryResolveFuzzy(calledOp, out var opInfo, out string? err) || opInfo == null)
                             throw new ZenkaiAssemblerException(err ?? $"Unknown opcode '{calledOp}'");
 
-                        bool produces = opInfo.Name.StartsWith("Stack", StringComparison.Ordinal) || opInfo.Name.StartsWith("Push", StringComparison.Ordinal);
+                        bool produces = opInfo.Name.StartsWith("Stack", StringComparison.Ordinal) || opInfo.Name.StartsWith("Push", StringComparison.Ordinal) || opInfo.Index is 19 or 20 or 21 or 22;
                         if (!produces)
                             throw new ZenkaiAssemblerException($"var {name} = {calledOp}(...): {calledOp} doesn't produce a value (only Stack*/Push*-named opcodes do) -- call it as a plain statement instead, not a var assignment.");
                     }

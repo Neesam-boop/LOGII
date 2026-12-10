@@ -200,7 +200,8 @@ namespace Legacy.Zenkai
                             // replace) -- everything else (Set*/Spawn*/Despawn*/Walk*/etc)
                             // is a pure action with nothing left on the stack afterward.
                             bool producesValue = op.Name.StartsWith("Stack", StringComparison.Ordinal)
-                                || op.Name.StartsWith("Push", StringComparison.Ordinal);
+                                || op.Name.StartsWith("Push", StringComparison.Ordinal)
+                                || op.Index is 19 or 20 or 21 or 22;
 
                             if (producesValue)
                                 stack.Add(new Val(call, ValKind.Call));
