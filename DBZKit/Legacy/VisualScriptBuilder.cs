@@ -417,7 +417,7 @@ namespace Legacy
             StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
             StepKind.RegisterScouter => $"Register Scouter: {ScouterName(s.A)}",
-            StepKind.ShowBossHealthBar => $"Boss Health Bar: {EnemyName(s.A)}",
+            StepKind.ShowBossHealthBar => $"Boss Health Bar: {CharName(s.A)}",
             StepKind.HideDecoration => $"Hide Decoration: #{s.A}",
             StepKind.StoryFlag => s.B switch
             {
@@ -576,7 +576,7 @@ namespace Legacy
                         lines.Add($"{pad}RegisterScouterEntry({s.A}); // {ScouterName(s.A)}");
                         break;
                     case StepKind.ShowBossHealthBar:
-                        lines.Add($"{pad}ShowBossHealthBar({s.A}); // {EnemyName(s.A)}");
+                        lines.Add($"{pad}ShowBossHealthBar({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.HideDecoration:
                         lines.Add($"{pad}HideDecoration({s.A});");
@@ -1277,11 +1277,10 @@ namespace Legacy
                         var pic = MakePreviewBox();
                         BuildWithPreview(add =>
                         {
-                            add("Enemy:", ListCombo(_enemies, s.A, v => s.A = v));
-                            add("Enemy ID:", Num(s.A, 0, 255, v => s.A = v));
+                            add("Character:", ListCombo(_characters, s.A, v => s.A = v));
+                            add("Char ID:", Num(s.A, 0, 255, v => s.A = v));
                         }, pic);
-                        int spr = ResolveEnemySprite(s.A);
-                        if (spr > 0) StartAnimPreview(spr, 0, pic);
+                        StartAnimPreview(s.A, 0, pic);
                         break;
                     }
 

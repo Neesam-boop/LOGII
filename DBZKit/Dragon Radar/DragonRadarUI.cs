@@ -1701,6 +1701,7 @@ namespace Dragon_Radar
             _entityBrowserGroup.Controls.Add(_entityBrowserList);
             _entityBrowserGroup.Controls.Add(_entityFilterCombo);
             propertiesTabPage.Controls.Add(_entityBrowserGroup);
+            propertiesTabPage.Controls.SetChildIndex(_entityBrowserGroup, propertiesTabPage.Controls.Count - 1);
         }
 
         private void RefreshEntityBrowserList()
@@ -2201,6 +2202,10 @@ namespace Dragon_Radar
         private readonly ToolStripDropDownButton _mapScriptsButton = new("Map Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text };
         private TabPage? _mapScriptsTabPage;
         private Button? _tabMapNameBtn, _tabMusicBtn, _tabVariationBtn, _tabEntryBtn, _tabLeaveBtn, _tabJumpEditBtn;
+        private Button? _tabMapNameIdApplyBtn, _tabMapNameTextApplyBtn, _tabMusicIdApplyBtn;
+        private NumericUpDown? _tabMapNameIdNud, _tabMusicIdNud;
+        private TextBox? _tabMapNameTextBox;
+        private bool _suppressMapTabEvents;
         private Label? _tabMapNameLbl, _tabMapScriptLbl, _tabMusicLbl, _tabVariationLbl, _tabEntryLbl, _tabLeaveLbl, _tabJumpLbl;
         private ListBox? _tabJumpList;
         private readonly ToolStripDropDownButton _incomingWarpsButton = new("Incoming (0)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Scripts, doors, and map edges from other maps that warp or load into this map" };
@@ -2254,7 +2259,28 @@ namespace Dragon_Radar
                 return (btn, lbl);
             }
 
-            (_tabMapNameBtn, _tabMapNameLbl) = AddScriptRow("Map Name...", () => EditMapScript(MapNameScriptOffset));
+            (_tabMapNameBtn, _tabMapNameLbl) = AddScriptRow("Map Name Script...", () => EditMapScript(MapNameScriptOffset));
+
+            var mapNameRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 0, 0, 2) };
+            mapNameRow.Controls.Add(new Label { Text = "Name ID:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            _tabMapNameIdNud = new NumericUpDown { Minimum = 0, Maximum = 65535, Width = 68, Enabled = false };
+            _tabMapNameIdApplyBtn = new Button { Text = "Set ID", Width = 58, Height = 23, Enabled = false, Margin = new Padding(4, 0, 0, 0) };
+            mapNameRow.Controls.Add(_tabMapNameIdNud);
+            mapNameRow.Controls.Add(_tabMapNameIdApplyBtn);
+            stack.Controls.Add(mapNameRow);
+
+            _tabMapNameTextBox = new TextBox { Width = 185, Enabled = false, Margin = new Padding(0, 2, 0, 2) };
+            _tabMapNameTextApplyBtn = new Button { Text = "Save Map Name Text", Width = 185, Height = 25, Enabled = false, Margin = new Padding(0, 0, 0, 6) };
+            stack.Controls.Add(_tabMapNameTextBox);
+            stack.Controls.Add(_tabMapNameTextApplyBtn);
+
+            _tabMapNameIdNud.ValueChanged += (_, _) =>
+            {
+                if (_suppressMapTabEvents) return;
+                RefreshMapNameTextPreview((int)_tabMapNameIdNud.Value);
+            };
+            _tabMapNameIdApplyBtn.Click += (_, _) => ApplyMapNameId();
+            _tabMapNameTextApplyBtn.Click += (_, _) => ApplyMapNameText();
 
             var mapScriptHeading = new Label
             {
@@ -2275,6 +2301,16 @@ namespace Dragon_Radar
             stack.Controls.Add(_tabMapScriptLbl);
 
             (_tabMusicBtn, _tabMusicLbl) = AddScriptRow("Music Script...", () => EditMapScript(MusicScriptOffset));
+
+            var musicRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
+            musicRow.Controls.Add(new Label { Text = "Music ID:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            _tabMusicIdNud = new NumericUpDown { Minimum = 0, Maximum = 255, Width = 65, Enabled = false };
+            _tabMusicIdApplyBtn = new Button { Text = "Set ID", Width = 58, Height = 23, Enabled = false, Margin = new Padding(4, 0, 0, 0) };
+            musicRow.Controls.Add(_tabMusicIdNud);
+            musicRow.Controls.Add(_tabMusicIdApplyBtn);
+            stack.Controls.Add(musicRow);
+
+            _tabMusicIdApplyBtn.Click += (_, _) => ApplyMusicId();
             (_tabVariationBtn, _tabVariationLbl) = AddScriptRow("Variation Script...", () => EditMapScript(VariationScriptOffset));
             (_tabEntryBtn, _tabEntryLbl) = AddScriptRow("Entry Map Script...", () => EditMapScript(EnterScriptOffset));
             (_tabLeaveBtn, _tabLeaveLbl) = AddScriptRow("Leaving Map Script...", () => EditMapScript(LeaveScriptOffset));
@@ -2419,9 +2455,108 @@ namespace Dragon_Radar
             if (_tabEntryLbl != null) _tabEntryLbl.Text = open ? State(EnterScriptOffset).Trim() : "(no map open)";
             if (_tabLeaveLbl != null) _tabLeaveLbl.Text = open ? State(LeaveScriptOffset).Trim() : "(no map open)";
 
+            _suppressMapTabEvents = true;
+            try
+            {
+                uint rawName = open ? MapScriptRawValue(MapNameScriptOffset) : 0;
+                uint rawMusic = open ? MapScriptRawValue(MusicScriptOffset) : 0;
+                if (_tabMapNameIdNud != null)
+                {
+                    _tabMapNameIdNud.Enabled = open;
+                    _tabMapNameIdNud.Value = open && rawName < 0x08000000 ? Math.Clamp((int)rawName, 0, 65535) : 0;
+                }
+                if (_tabMapNameIdApplyBtn != null) _tabMapNameIdApplyBtn.Enabled = open;
+                if (_tabMusicIdNud != null)
+                {
+                    _tabMusicIdNud.Enabled = open;
+                    _tabMusicIdNud.Value = open && rawMusic < 0x08000000 ? Math.Clamp((int)rawMusic, 0, 255) : 0;
+                }
+                if (_tabMusicIdApplyBtn != null) _tabMusicIdApplyBtn.Enabled = open;
+                if (open && rawName < 0x08000000)
+                    RefreshMapNameTextPreview((int)rawName);
+                else if (_tabMapNameTextBox != null && _tabMapNameTextApplyBtn != null)
+                {
+                    _tabMapNameTextBox.Text = open ? "(dynamic script)" : "";
+                    _tabMapNameTextBox.Enabled = false;
+                    _tabMapNameTextApplyBtn.Enabled = false;
+                }
+            }
+            finally { _suppressMapTabEvents = false; }
+
             UpdateIncomingWarpsMenu();
             _pickedMapPoint = null;
             UpdatePickedCoordsMenu();
+        }
+
+        private void RefreshMapNameTextPreview(int nameId)
+        {
+            if (_tabMapNameTextBox == null || _tabMapNameTextApplyBtn == null) return;
+            if (_rom == null || !DrGero.Engine.GameText.IsSupported(_rom))
+            {
+                _tabMapNameTextBox.Text = "";
+                _tabMapNameTextBox.Enabled = false;
+                _tabMapNameTextApplyBtn.Enabled = false;
+                return;
+            }
+            int count = DrGero.Engine.GameText.Count(_rom);
+            if (nameId >= 0 && nameId < count)
+            {
+                _tabMapNameTextBox.Text = DrGero.Engine.GameText.Read(_rom, nameId);
+                _tabMapNameTextBox.Enabled = true;
+                _tabMapNameTextApplyBtn.Enabled = true;
+            }
+            else
+            {
+                _tabMapNameTextBox.Text = "";
+                _tabMapNameTextBox.Enabled = false;
+                _tabMapNameTextApplyBtn.Enabled = false;
+            }
+        }
+
+        private void ApplyMapNameId()
+        {
+            if (_rom == null || _currentEntry == null || _tabMapNameIdNud == null || CurrentMapEntryAddress() is not int entry) return;
+            int id = (int)_tabMapNameIdNud.Value;
+            _rom.PatchInt32(entry + MapNameScriptOffset, id);
+            _currentEntry.RefreshFrom(_rom, entry);
+            if (DrGero.Engine.GameText.IsSupported(_rom) && id >= 0 && id < DrGero.Engine.GameText.Count(_rom))
+            {
+                _currentEntry.Name = DrGero.Engine.GameText.Read(_rom, id);
+                if (mapTreeView.SelectedNode != null)
+                    mapTreeView.SelectedNode.Text = $"Z{_currentEntry.Zone}A{_currentEntry.Area}v{_currentEntry.Variation}: {_currentEntry.Name}";
+            }
+            _dirty = true;
+            UpdateMapScriptsMenu();
+            statusLabel.Text = $"Updated Map Name ID to {id} (unsaved).";
+        }
+
+        private void ApplyMapNameText()
+        {
+            if (_rom == null || _currentEntry == null || _tabMapNameIdNud == null || _tabMapNameTextBox == null) return;
+            if (!DrGero.Engine.GameText.IsSupported(_rom)) return;
+            int id = (int)_tabMapNameIdNud.Value;
+            if (id < 0 || id >= DrGero.Engine.GameText.Count(_rom)) return;
+            string text = _tabMapNameTextBox.Text;
+            DrGero.Engine.GameText.Write(_rom, id, text);
+            if (_currentEntry.MapNameIndex == (uint)id)
+            {
+                _currentEntry.Name = text;
+                if (mapTreeView.SelectedNode != null)
+                    mapTreeView.SelectedNode.Text = $"Z{_currentEntry.Zone}A{_currentEntry.Area}v{_currentEntry.Variation}: {_currentEntry.Name}";
+            }
+            _dirty = true;
+            statusLabel.Text = $"Saved Map Name text for ID {id} (unsaved).";
+        }
+
+        private void ApplyMusicId()
+        {
+            if (_rom == null || _currentEntry == null || _tabMusicIdNud == null || CurrentMapEntryAddress() is not int entry) return;
+            int id = (int)_tabMusicIdNud.Value;
+            _rom.PatchInt32(entry + MusicScriptOffset, id);
+            _currentEntry.RefreshFrom(_rom, entry);
+            _dirty = true;
+            UpdateMapScriptsMenu();
+            statusLabel.Text = $"Updated Music ID to {id} (unsaved).";
         }
 
         private async void EditMapScript(int offset)
@@ -5187,8 +5322,8 @@ namespace Dragon_Radar
             {
                 // TypeId for a mapTriggers[] trigger is its spawn condition (Condition_Evaluate), 0 for layout triggers.
                 EntityKind.Trigger => entity.TypeId == 0
-                    ? $"Trigger #{n} ({entity.Width}x{entity.Height})"
-                    : $"Trigger #{n} ({entity.Width}x{entity.Height}) if {DescribeTriggerCondition(entity.TypeId)}",
+                    ? $"Trigger #{n - 1} ({entity.Width}x{entity.Height})"
+                    : $"Trigger #{n - 1} ({entity.Width}x{entity.Height}) if {DescribeTriggerCondition(entity.TypeId)}",
                 EntityKind.Object => $"Object #{n} — item id {entity.TypeId}",
                 EntityKind.Item => $"Item #{n} — id {entity.TypeId} (position approximate)",
                 EntityKind.Decoration => $"Decoration #{n} — frame {entity.TypeId}",
@@ -6652,6 +6787,8 @@ namespace Dragon_Radar
             if (propertiesTabPage.Controls.Count == 0) return;
             propertiesTabPage.SuspendLayout();
             int top = propertiesTabPage.Controls.Count - 1;
+            if (_entityBrowserGroup != null && _entityBrowserGroup.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(_entityBrowserGroup, top--);
             if (isEnemy)
             {
                 if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
