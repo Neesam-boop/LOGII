@@ -76,6 +76,8 @@ namespace Dragon_Radar
                 propHost.Controls.SetChildIndex(actionsBox, Math.Min(insertIdx, propHost.Controls.Count - 1));
             }
 
+            InitializeSideScriptPanel();
+
             // Fixed-size window: a bit bigger than the designer default, no maximize/resize -- and the
             // toolbar is locked in place (no drag grip).
             FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -1396,6 +1398,376 @@ namespace Dragon_Radar
         private CheckBox _decorAddItemCheck = null!;
         private Button _setCheckFlagButton = null!;
         private Button? _previewScriptButton;
+        private Panel? _sideScriptPanel;
+        private Label? _sideScriptTitle;
+        private Label? _sideScriptCondLabel;
+        private ListBox? _sideScriptStepsList;
+        private TextBox? _sideScriptDetailBox;
+        private Button? _sideScriptEditBtn;
+        private Button? _sideScriptPreviewBtn;
+        private readonly List<(string Label, string Detail)> _sideScriptEntries = new();
+
+        private void InitializeSideScriptPanel()
+        {
+            _sideScriptPanel = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 370,
+                Visible = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                Padding = new Padding(6),
+                BackColor = SystemColors.Control
+            };
+
+            var header = new Panel { Dock = DockStyle.Top, Height = 30 };
+            _sideScriptTitle = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Text = "Script Viewer"
+            };
+            var closeBtn = new Button { Text = "×", Width = 28, Dock = DockStyle.Right };
+            closeBtn.Click += (_, _) => { if (_sideScriptPanel != null) _sideScriptPanel.Visible = false; };
+            _sideScriptEditBtn = new Button { Text = "Edit in Legacy...", Width = 112, Dock = DockStyle.Right };
+            _sideScriptEditBtn.Click += (_, _) => EditSelectedPayload();
+            header.Controls.Add(_sideScriptTitle);
+            header.Controls.Add(_sideScriptEditBtn);
+            header.Controls.Add(closeBtn);
+
+            _sideScriptCondLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = 22,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.DimGray,
+                Text = ""
+            };
+
+            _sideScriptStepsList = new ListBox
+            {
+                Dock = DockStyle.Top,
+                Height = 210,
+                IntegralHeight = false,
+                Font = new Font("Segoe UI", 9f)
+            };
+            _sideScriptStepsList.SelectedIndexChanged += (_, _) =>
+            {
+                if (_sideScriptDetailBox == null || _sideScriptStepsList == null) return;
+                int idx = _sideScriptStepsList.SelectedIndex;
+                _sideScriptDetailBox.Text = idx >= 0 && idx < _sideScriptEntries.Count ? _sideScriptEntries[idx].Detail : "";
+            };
+
+            _sideScriptDetailBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = true,
+                Font = new Font("Consolas", 9.5f),
+                BackColor = Color.White
+            };
+
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 30, Padding = new Padding(0, 4, 0, 0) };
+            _sideScriptPreviewBtn = new Button { Text = "Preview Script", Width = 115, Dock = DockStyle.Left };
+            _sideScriptPreviewBtn.Click += (_, _) => ToggleScriptPreview();
+            footer.Controls.Add(_sideScriptPreviewBtn);
+
+            // Dock.Fill added first, then Top/Bottom
+            _sideScriptPanel.Controls.Add(_sideScriptDetailBox);
+            _sideScriptPanel.Controls.Add(_sideScriptStepsList);
+            _sideScriptPanel.Controls.Add(_sideScriptCondLabel);
+            _sideScriptPanel.Controls.Add(header);
+            _sideScriptPanel.Controls.Add(footer);
+
+            mapViewerTabPage.Controls.Add(_sideScriptPanel);
+            int mapIdx = mapViewerTabPage.Controls.IndexOf(mapScrollPanel);
+            if (mapIdx >= 0)
+                mapViewerTabPage.Controls.SetChildIndex(_sideScriptPanel, mapIdx + 1);
+        }
+
+        private static string ZenkaiStepName(int step) => step switch
+        {
+            8 => "PushCurrentWorld", 9 => "PushCurrentArea", 10 => "PushCurrentVariant",
+            11 => "PushActiveCharIndex", 17 => "StackRand", 18 => "StackRandChance",
+            19 => "StackTestStoryFlag", 20 => "StackTestStoryFlagNot",
+            21 => "StackGetItemCount", 22 => "StackGetCharLevel", 23 => "StackTestPartyMemberFlag",
+            24 => "DisableLayer", 25 => "EnableLayer", 26 => "PickUpItem",
+            27 => "SetStoryFlag", 28 => "ClearStoryFlag", 29 => "FindCharacterEntity",
+            30 => "RemoveDecoration", 31 => "PanCameraToPosition", 32 => "CenterCameraOnChar",
+            33 => "SetActiveEntity", 34 => "SetMapRestoreFlag",
+            35 => "LoadMapWithEntities", 36 => "LoadMapNoEntities", 37 => "RestoreMap",
+            38 => "WarpToMapWithEntities", 39 => "WarpToMapNoEntities",
+            40 => "FadeOut", 41 => "FadeFromWhite", 42 => "FadeToWhite",
+            43 => "WhiteFadeOut", 44 => "WhiteFlash", 46 => "PlayAudio",
+            47 => "StopAudio", 48 => "StopAllAudio", 49 => "PlayMusic", 50 => "StopMusic",
+            51 => "SpawnCharacterEntity", 52 => "DespawnEntity",
+            53 => "WalkToPosition", 54 => "FlyToPosition",
+            55 => "SetEntityFacing", 56 => "SetEntityFollow", 57 => "SetEntityAnimation",
+            58 => "EntityWaitFrames", 60 => "EntityWaitTouchPlayer",
+            62 => "SetEntityPositionInstant", 63 => "BeginCommandBatch", 64 => "CommitCommandBatch",
+            65 => "PlayAudioBlocking", 67 => "WaitForConfirmButton", 68 => "WaitFramesSimple",
+            69 => "WaitFrames", 70 => "SetActiveCharacter", 71 => "SetCollisionRect",
+            72 => "ClearCollisionRect", 73 => "SetCharacterTransformation", 74 => "ReloadMap",
+            _ => $"Step_{step}"
+        };
+
+        private static string FormatZenkaiScriptText(byte[] bytes)
+        {
+            var sb = new System.Text.StringBuilder();
+            var stack = new List<string>();
+            foreach (var ins in DrGero.Quests.InstructionDecoder.Decode(bytes))
+            {
+                switch (ins.Opcode)
+                {
+                    case 0x00 or 0x01 or 0x1D:
+                        foreach (var a in ins.Args) stack.Add(a.ToString());
+                        break;
+                    case 0x06 when stack.Count >= 1:
+                        stack[^1] = "-" + stack[^1];
+                        break;
+                    case 0x07 or 0x08 or 0x09 when stack.Count >= 2:
+                        {
+                            string r = stack[^1], l = stack[^2];
+                            stack.RemoveRange(stack.Count - 2, 2);
+                            string op = ins.Opcode == 0x07 ? "+" : ins.Opcode == 0x08 ? "-" : "*";
+                            stack.Add($"({l} {op} {r})");
+                            break;
+                        }
+                    case 0x02:
+                        {
+                            string name = ZenkaiStepName(ins.StepIndex);
+                            string args = string.Join(", ", stack);
+                            stack.Clear();
+                            sb.AppendLine($"{name}({args});");
+                            break;
+                        }
+                    case 0x11:
+                        if (stack.Count > 0) { sb.AppendLine($"return {string.Join(", ", stack)};"); stack.Clear(); }
+                        else sb.AppendLine("END;");
+                        break;
+                    case 0x12:
+                        sb.AppendLine($"// Jump {ins.Args.FirstOrDefault()}");
+                        stack.Clear();
+                        break;
+                    case 0x13:
+                        sb.AppendLine($"if (!({(stack.Count > 0 ? stack[^1] : "?")}) ) jump {ins.Args.FirstOrDefault()};");
+                        stack.Clear();
+                        break;
+                    default:
+                        if (stack.Count > 0) { sb.AppendLine($"// op 0x{ins.Opcode:X2} ({string.Join(", ", stack)})"); stack.Clear(); }
+                        break;
+                }
+            }
+            return sb.Length > 0 ? sb.ToString().TrimEnd() : "// (empty script)";
+        }
+
+        private void PopulateSideScriptDialogEntries(int addr, HashSet<int> visited, string prefix = "")
+        {
+            if (_rom == null || addr <= 0 || addr + 4 > _rom.Length || !visited.Add(addr)) return;
+            int reach = DrGero.Quests.DialogBranches.ReachableSlotCount(_rom, addr);
+            if (reach <= 0)
+            {
+                var read = DrGero.Quests.DialogReader.Read(_rom, addr);
+                int idx = 0;
+                foreach (var l in read.Lines)
+                {
+                    if (l.Kind == DrGero.Quests.DialogLineKind.Script)
+                        _sideScriptEntries.Add(($"{prefix}[{idx++}] Script", FormatZenkaiScriptText(l.ScriptBytes)));
+                    else
+                        _sideScriptEntries.Add(($"{prefix}[{idx++}] Speaker {l.CharacterId}: {l.Text.Replace("
+", " ").Trim()}", l.Text.Replace("
+", "
+")));
+                }
+                return;
+            }
+
+            int extent = 0;
+            for (int n = 1; n <= 512 && addr + n * 4 <= _rom.Length; n++)
+            {
+                int slot = n - 1;
+                uint p = BitConverter.ToUInt32(_rom.ReadBytesAt(addr + slot * 4, 4), 0);
+                if (p == 0)
+                {
+                    _sideScriptEntries.Add(($"{prefix}[{slot}] End (0)", "End of conversation (returns to step 0)."));
+                    if (n >= reach) break;
+                    continue;
+                }
+                if (p < 0x08000000 || (p & 0x01FFFFFF) + 4 > (uint)_rom.Length)
+                {
+                    _sideScriptEntries.Add(($"{prefix}[{slot}] End ({p})", $"End of conversation (next talk starts at step {p})."));
+                    if (slot > extent && slot >= reach) break;
+                    continue;
+                }
+                int entry = (int)(p & 0x01FFFFFF);
+                byte[] hdr = _rom.ReadBytesAt(entry, Math.Min(8, _rom.Length - entry));
+                if (hdr.Length < 3) break;
+                byte mode = hdr[2];
+                if (mode > 5)
+                {
+                    if (slot > extent && slot >= reach) break;
+                    continue;
+                }
+                extent = Math.Max(extent, BitConverter.ToUInt16(hdr, 0));
+                switch (mode)
+                {
+                    case 0 when entry + 3 < _rom.Length:
+                        {
+                            string code = FormatZenkaiScriptText(_rom.ReadBytesAt(entry + 3, Math.Min(512, _rom.Length - (entry + 3))));
+                            string firstLine = code.Split('
+')[0].Trim();
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Script: {firstLine}", code));
+                            break;
+                        }
+                    case 3 when entry + 8 < _rom.Length:
+                        {
+                            string code = FormatZenkaiScriptText(_rom.ReadBytesAt(entry + 8, Math.Min(512, _rom.Length - (entry + 8))));
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Interpolated Message (Speaker {hdr[3]})", code));
+                            break;
+                        }
+                    case 4 when hdr.Length >= 8:
+                        {
+                            uint sp = BitConverter.ToUInt32(hdr, 4);
+                            string code = (sp >= 0x08000000 && (sp & 0x01FFFFFF) < (uint)_rom.Length)
+                                ? FormatZenkaiScriptText(_rom.ReadBytesAt((int)(sp & 0x01FFFFFF), Math.Min(512, _rom.Length - (int)(sp & 0x01FFFFFF))))
+                                : "// invalid script pointer";
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Interpolated Message (Speaker {hdr[3]})", code));
+                            break;
+                        }
+                    case 5 when hdr.Length >= 8:
+                        {
+                            uint jp = BitConverter.ToUInt32(hdr, 4);
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Mode 5 Jump -> 0x{jp:X8}", $"Jumps to dialog table 0x{jp:X8}"));
+                            if (jp >= 0x08000000 && (jp & 0x01FFFFFF) < (uint)_rom.Length)
+                                PopulateSideScriptDialogEntries((int)(jp & 0x01FFFFFF), visited, $"{prefix}  ");
+                            break;
+                        }
+                    default:
+                        {
+                            var single = DrGero.Quests.DialogReader.Read(_rom, addr + slot * 4);
+                            string msg = single.Lines.FirstOrDefault(l => l.Kind != DrGero.Quests.DialogLineKind.Script)?.Text ?? "";
+                            string preview = msg.Replace("
+", " ").Trim();
+                            if (preview.Length > 42) preview = preview[..39] + "...";
+                            _sideScriptEntries.Add(($"{prefix}[{slot}] Speaker {hdr[3]}: {preview}", msg.Replace("
+", "
+")));
+                            break;
+                        }
+                }
+            }
+        }
+
+        private void UpdateSideScriptPanel(Entity? entity)
+        {
+            if (_sideScriptPanel == null || _sideScriptTitle == null || _sideScriptCondLabel == null ||
+                _sideScriptStepsList == null || _sideScriptDetailBox == null) return;
+
+            _sideScriptEntries.Clear();
+            _sideScriptStepsList.Items.Clear();
+            _sideScriptDetailBox.Text = "";
+
+            if (entity == null || _rom == null)
+            {
+                _sideScriptPanel.Visible = false;
+                return;
+            }
+
+            int? scriptAddr = null;
+            bool isDialog = false;
+            string condText = "";
+
+            if (entity.Kind == EntityKind.Trigger)
+            {
+                condText = IsMainListTrigger(entity)
+                    ? $"Check Flag: {DescribeTriggerCondition(entity.TypeId)}"
+                    : "Check Flag: Always (layout trigger)";
+                if (ResolveTriggerScriptPayload(entity) is { } p)
+                {
+                    scriptAddr = p.ScriptAddress;
+                    int rec = TriggerRecordAddress(entity);
+                    uint handler = rec > 0 ? (uint)BitConverter.ToInt32(_rom.ReadBytesAt(rec, 4), 0) : 0;
+                    isDialog = handler != TriggerScriptHandler && DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, p.ScriptAddress);
+                }
+            }
+            else if (entity.Kind == EntityKind.Object && ResolveObjectScriptPayload(entity) is { } objP)
+            {
+                scriptAddr = objP.ScriptAddress;
+                isDialog = DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, objP.ScriptAddress);
+                condText = "Object pickup script / dialogue";
+            }
+            else if (entity.Kind == EntityKind.Item && entity.SourceAddress > 0)
+            {
+                _rom.PushPosition(entity.SourceAddress + 0xC);
+                int a = _rom.ReadPointer();
+                _rom.PopPosition();
+                if (a > 0)
+                {
+                    scriptAddr = a;
+                    isDialog = DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom, a);
+                    condText = "Map item script / dialogue";
+                }
+            }
+            else if (entity.Kind == EntityKind.Character && IsTalkableNpc(entity) && entity.SourceAddress > 0)
+            {
+                _rom.PushPosition(entity.SourceAddress + 0xC);
+                int a = _rom.ReadPointer();
+                _rom.PopPosition();
+                if (a > 0)
+                {
+                    scriptAddr = a;
+                    isDialog = true;
+                    condText = "Talkable NPC dialogue";
+                }
+            }
+            else if (entity.Kind is EntityKind.Enemy or EntityKind.Character && entity.SourceAddress > 0)
+            {
+                int actionObj = EnemyRecords.ActionObject(_rom, entity.SourceAddress);
+                if (actionObj > 0 && actionObj + 8 <= _rom.Length)
+                {
+                    int func = BitConverter.ToInt32(_rom.ReadBytesAt(actionObj, 4), 0);
+                    uint ptr = (uint)BitConverter.ToInt32(_rom.ReadBytesAt(actionObj + 4, 4), 0);
+                    if (func is EnemyRecords.RunScriptFunc or EnemyRecords.RunDialogFunc && ptr is >= 0x08000000 and < 0x0A000000)
+                    {
+                        scriptAddr = (int)(ptr & 0x01FFFFFF);
+                        isDialog = func == EnemyRecords.RunDialogFunc;
+                        condText = isDialog ? "Enemy action dialogue" : "Enemy action script";
+                    }
+                }
+            }
+
+            if (scriptAddr is not { } addr || addr <= 0 || addr >= _rom.Length)
+            {
+                _sideScriptPanel.Visible = false;
+                return;
+            }
+
+            _sideScriptTitle.Text = $"{DescribeEntityAt(_selectedIndex)} — 0x{0x08000000 | addr:X8}";
+            _sideScriptCondLabel.Text = condText;
+
+            if (isDialog)
+                PopulateSideScriptDialogEntries(addr, new HashSet<int>());
+            else
+            {
+                string code = FormatZenkaiScriptText(_rom.ReadBytesAt(addr, Math.Min(1024, _rom.Length - addr)));
+                _sideScriptEntries.Add(("[0] Plain Zenkai Script", code));
+            }
+
+            foreach (var entry in _sideScriptEntries)
+                _sideScriptStepsList.Items.Add(entry.Label);
+
+            if (_sideScriptStepsList.Items.Count > 0)
+                _sideScriptStepsList.SelectedIndex = 0;
+
+            if (_sideScriptPreviewBtn != null)
+                _sideScriptPreviewBtn.Enabled = _previewScriptButton?.Enabled ?? false;
+
+            _sideScriptPanel.Visible = true;
+        }
         private Label _gateNoteLabel = null!;
         private DecorKind? _placingDecoration;   // the look the next map click places
         private bool _placingGate;
@@ -2787,6 +3159,7 @@ namespace Dragon_Radar
             {
                 _previewScriptButton.Text = "Preview Script";
                 _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled;
+            UpdateSideScriptPanel(entity);
             }
             if (status != null) statusLabel.Text = status;
             mapPictureBox.Invalidate();
@@ -6043,6 +6416,7 @@ namespace Dragon_Radar
             if (!hasSelection)
             {
                 propertiesLabel.Text = "No selection.\r\n\r\nClick an entity on the map, or right-click for a menu when more than one overlaps.";
+                UpdateSideScriptPanel(null);
                 return;
             }
 
