@@ -202,11 +202,12 @@ namespace DrGero
                 nodePtr = BossDefeatNode;
             else
             {
-                byte[] node = new byte[12];
+                byte[] node = new byte[16];
                 BitConverter.GetBytes(bossBar ? BossBarFn : NormalBarFn).CopyTo(node, 0);
                 BitConverter.GetBytes(bossBar ? BossAuxFn : 0u).CopyTo(node, 4);
                 BitConverter.GetBytes(stayStanding ? BossStandDeathFn : NormalDeathFn).CopyTo(node, 8);
-                int off = rom.AllocateFreeSpace(12);
+                BitConverter.GetBytes(bossBar ? 0xFFFFFFF8u : 0x00000008u).CopyTo(node, 12);
+                int off = rom.AllocateFreeSpace(16);
                 rom.WriteBytesAt(off, node);
                 nodePtr = 0x08000000u | (uint)off;
             }
