@@ -27,7 +27,10 @@ namespace Legacy
         }
 
         public bool HasUnparsedCode { get; private set; }
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public ScriptReturnKind ReturnKind { get; set; } = ScriptReturnKind.DialogueStep;
+
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Func<int, string?>? DescribeDialogueStep { get; set; }
 
         private sealed record NamedId(int Id, string Name)
