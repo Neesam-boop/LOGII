@@ -1,4 +1,4 @@
-﻿using Bulma;
+using Bulma;
 using DrGero;
 using DrGero.IO;
 using DrGero.Loader;
@@ -35,8 +35,9 @@ namespace Dragon_Radar
             if (editDialogueButton.Parent is Control propHost)
             {
                 int insertIdx = propHost.Controls.GetChildIndex(editScriptButton);
-                foreach (var b in new[] { editScriptButton, editDialogueButton, deleteTriggerButton })
+                foreach (var b in new[] { editScriptButton, editDialogueButton, deleteTriggerButton, addDialogueTriggerButton })
                     propHost.Controls.Remove(b);
+                addDialogueTriggerButton.Visible = false;
 
                 _actionsBox = new GroupBox
                 {
@@ -1402,7 +1403,9 @@ namespace Dragon_Radar
         // already on the open layout and a placed one copies such a record (see LevelGates.PersistNewDecorations).
         private ListView _decorListView = null!;
         private ImageList _decorThumbnails = null!;
-        private ComboBox _gateCharacterCombo = null!, _gateRockCombo = null!;
+        private ComboBox _gateCharacterCombo = null!;
+        private Label _gateSelectedDecorLabel = null!;
+        private DecorKind? _selectedDecorKind;
         private NumericUpDown _gateLevelNud = null!;
         private Button _placeGateButton = null!;
         private CheckBox _decorAddItemCheck = null!;
@@ -1480,11 +1483,23 @@ namespace Dragon_Radar
             _decorListView.MouseDown += (_, e) =>
             {
                 if (_decorListView.GetItemAt(e.X, e.Y)?.Tag is not DecorKind kind) return;
+                _selectedDecorKind = kind;
+                if (_gateSelectedDecorLabel != null)
+                    _gateSelectedDecorLabel.Text = $"Decoration: {kind.Label}";
                 CancelAllPlacement();
                 _placingDecoration = kind;
                 statusLabel.Text = kind.Layout == 0
-                    ? "Placing a decoration -- click the map to put it there (Esc to cancel). It's saved with Save ROM."
-                    : "Placing a decoration from another map -- click the map (Esc to cancel). Save ROM copies its graphic into this layout's sprite sheet.";
+                    ? "Placing a decoration -- click the map to put it there (Esc to cancel), or click 'Place Gate' below to turn it into a Level Gate."
+                    : "Placing a decoration from another map -- click the map (Esc to cancel), or click 'Place Gate' below to turn it into a Level Gate.";
+            };
+            _decorListView.SelectedIndexChanged += (_, _) =>
+            {
+                if (_decorListView.SelectedItems.Count > 0 && _decorListView.SelectedItems[0].Tag is DecorKind kind)
+                {
+                    _selectedDecorKind = kind;
+                    if (_gateSelectedDecorLabel != null)
+                        _gateSelectedDecorLabel.Text = $"Decoration: {kind.Label}";
+                }
             };
             _decorAddItemCheck = new CheckBox { Text = "Also add Kind: Item (breakable boulder)", Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(2, 6, 2, 2) };
             var decorGroup = new GroupBox { Text = "Decorations from every map (this map's first) -- click one, then click the map", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 6) };
@@ -1495,23 +1510,33 @@ namespace Dragon_Radar
             _gateCharacterCombo.Items.AddRange(LevelGates.CharacterNames);
             _gateCharacterCombo.SelectedIndex = 4;
             _gateLevelNud = new NumericUpDown { Minimum = 1, Maximum = 99, Value = 10, Width = 55 };
-            _gateRockCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
-            _placeGateButton = new Button { Text = "Place Level Gate", AutoSize = true };
+            _gateSelectedDecorLabel = new Label
+            {
+                Text = "Decoration: (select a decoration above)",
+                AutoSize = true,
+                MaximumSize = new Size(320, 0),
+                ForeColor = SystemColors.ControlText,
+                Margin = new Padding(0, 2, 0, 4),
+            };
+            _placeGateButton = new Button { Text = "Place Gate", AutoSize = true };
             _placeGateButton.Click += (_, _) =>
             {
-                if (_gateRockCombo.SelectedItem is not DecorKind) return;
+                if (_selectedDecorKind == null)
+                {
+                    MessageBox.Show("Select a decoration from the Decorations list above first.", "Level Gate", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 CancelAllPlacement();
                 _placingGate = true;
-                statusLabel.Text = $"Placing a level gate ({_gateCharacterCombo.SelectedItem}, level {_gateLevelNud.Value}) -- click where the rock goes (Esc to cancel). It's built when you Save ROM.";
+                statusLabel.Text = $"Placing Level Gate ({_gateCharacterCombo.SelectedItem} – Required Level {_gateLevelNud.Value} – {_selectedDecorKind.Label}) -- click the map (Esc to cancel). Built when you Save ROM.";
             };
             _gateNoteLabel = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = SystemColors.GrayText };
 
             var gateFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             Control Line(params Control[] cs) { var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) }; p.Controls.AddRange(cs); return p; }
             Label Cap(string t) => new() { Text = t, AutoSize = true, Margin = new Padding(0, 6, 2, 0) };
-            gateFlow.Controls.Add(Line(Cap("Breaks for"), _gateCharacterCombo, Cap("at level"), _gateLevelNud));
-            gateFlow.Controls.Add(Line(Cap("Rock"), _gateRockCombo));
-            gateFlow.Controls.Add(_placeGateButton);
+            gateFlow.Controls.Add(_gateSelectedDecorLabel);
+            gateFlow.Controls.Add(Line(_gateCharacterCombo, Cap("– Required Level"), _gateLevelNud, _placeGateButton));
             gateFlow.Controls.Add(_gateNoteLabel);
             var gateGroup = new GroupBox { Text = "Level gate", Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(6, 4, 6, 6) };
             gateGroup.Controls.Add(gateFlow);
@@ -1532,7 +1557,9 @@ namespace Dragon_Radar
         {
             _decorListView.Items.Clear();
             _decorThumbnails.Images.Clear();
-            _gateRockCombo.Items.Clear();
+            _selectedDecorKind = null;
+            if (_gateSelectedDecorLabel != null)
+                _gateSelectedDecorLabel.Text = "Decoration: (select a decoration above)";
             if (_rom == null || _currentEntry == null)
             {
                 _placeGateButton.Enabled = false;
@@ -1577,7 +1604,7 @@ namespace Dragon_Radar
                 _decorListView.Items.Add(new ListViewItem(kind.Label, _decorThumbnails.Images.Count - 1) { Tag = kind });
             }
 
-            _gateRockCombo.Items.AddRange(kinds.ToArray());
+            // Level Gate uses the decoration selected directly from _decorListView.
             static bool HasVisiblePixels(Bitmap? bmp)
             {
                 if (bmp == null) return false;
@@ -1590,7 +1617,12 @@ namespace Dragon_Radar
                 ?? kinds.FirstOrDefault(k => k.Layout != 0 && HasVisiblePixels(DecorSprite(k.Template)) && k.Label.Contains("32x32"))
                 ?? kinds.FirstOrDefault(k => HasVisiblePixels(DecorSprite(k.Template)))
                 ?? kinds.FirstOrDefault();
-            if (preferred != null) _gateRockCombo.SelectedItem = preferred;
+            if (preferred != null)
+            {
+                _selectedDecorKind = preferred;
+                if (_gateSelectedDecorLabel != null)
+                    _gateSelectedDecorLabel.Text = $"Decoration: {preferred.Label}";
+            }
             int sheetBytes = 0;
             try
             {
@@ -1656,6 +1688,7 @@ namespace Dragon_Radar
             {
                 "All Entities",
                 "Enemies",
+                "Warps",
                 "Triggers / Scripts",
                 "Characters / NPCs",
                 "Items",
@@ -1718,12 +1751,13 @@ namespace Dragon_Radar
                     bool match = filter switch
                     {
                         1 => e.Kind == EntityKind.Enemy,
-                        2 => e.Kind is EntityKind.Trigger or EntityKind.SpawnScript,
-                        3 => e.Kind == EntityKind.Character,
-                        4 => e.Kind == EntityKind.Item,
-                        5 => e.Kind == EntityKind.Object,
-                        6 => e.Kind == EntityKind.Decoration,
-                        7 => e.Kind == EntityKind.LevelGate,
+                        2 => e.Kind == EntityKind.Trigger && FindWarps(e).Count > 0,
+                        3 => (e.Kind == EntityKind.Trigger && FindWarps(e).Count == 0) || e.Kind == EntityKind.SpawnScript,
+                        4 => e.Kind == EntityKind.Character,
+                        5 => e.Kind == EntityKind.Item,
+                        6 => e.Kind == EntityKind.Object,
+                        7 => e.Kind == EntityKind.Decoration,
+                        8 => e.Kind == EntityKind.LevelGate,
                         _ => true
                     };
                     if (match)
@@ -2204,6 +2238,7 @@ namespace Dragon_Radar
         private Button? _tabMapNameBtn, _tabMusicBtn, _tabVariationBtn, _tabEntryBtn, _tabLeaveBtn, _tabJumpEditBtn;
         private Button? _tabMapNameIdApplyBtn, _tabMapNameTextApplyBtn, _tabMusicIdApplyBtn;
         private NumericUpDown? _tabMapNameIdNud, _tabMusicIdNud;
+        private CheckBox? _tabCombatEnabledCheck;
         private TextBox? _tabMapNameTextBox;
         private bool _suppressMapTabEvents;
         private Label? _tabMapNameLbl, _tabMapScriptLbl, _tabMusicLbl, _tabVariationLbl, _tabEntryLbl, _tabLeaveLbl, _tabJumpLbl;
@@ -2311,6 +2346,16 @@ namespace Dragon_Radar
             stack.Controls.Add(musicRow);
 
             _tabMusicIdApplyBtn.Click += (_, _) => ApplyMusicId();
+
+            _tabCombatEnabledCheck = new CheckBox
+            {
+                Text = "Combat Enabled (Map Flags = 1)",
+                AutoSize = true,
+                Enabled = false,
+                Margin = new Padding(0, 2, 0, 8),
+            };
+            _tabCombatEnabledCheck.CheckedChanged += (_, _) => ApplyCombatEnabledFlag();
+            stack.Controls.Add(_tabCombatEnabledCheck);
             (_tabVariationBtn, _tabVariationLbl) = AddScriptRow("Variation Script...", () => EditMapScript(VariationScriptOffset));
             (_tabEntryBtn, _tabEntryLbl) = AddScriptRow("Entry Map Script...", () => EditMapScript(EnterScriptOffset));
             (_tabLeaveBtn, _tabLeaveLbl) = AddScriptRow("Leaving Map Script...", () => EditMapScript(LeaveScriptOffset));
@@ -2472,6 +2517,11 @@ namespace Dragon_Radar
                     _tabMusicIdNud.Value = open && rawMusic < 0x08000000 ? Math.Clamp((int)rawMusic, 0, 255) : 0;
                 }
                 if (_tabMusicIdApplyBtn != null) _tabMusicIdApplyBtn.Enabled = open;
+                if (_tabCombatEnabledCheck != null)
+                {
+                    _tabCombatEnabledCheck.Enabled = open;
+                    _tabCombatEnabledCheck.Checked = open && _currentEntry != null && (_currentEntry.Flags & 1) != 0;
+                }
                 if (open && rawName < 0x08000000)
                     RefreshMapNameTextPreview((int)rawName);
                 else if (_tabMapNameTextBox != null && _tabMapNameTextApplyBtn != null)
@@ -2557,6 +2607,16 @@ namespace Dragon_Radar
             _dirty = true;
             UpdateMapScriptsMenu();
             statusLabel.Text = $"Updated Music ID to {id} (unsaved).";
+        }
+
+        private void ApplyCombatEnabledFlag()
+        {
+            if (_suppressMapTabEvents || _rom == null || _currentEntry == null || _tabCombatEnabledCheck == null || CurrentMapEntryAddress() is not int entry) return;
+            uint newFlags = _tabCombatEnabledCheck.Checked ? (_currentEntry.Flags | 1u) : (_currentEntry.Flags & ~1u);
+            _rom.PatchInt32(entry + 8, (int)newFlags);
+            _currentEntry.RefreshFrom(_rom, entry);
+            _dirty = true;
+            statusLabel.Text = $"Updated Combat Enabled to {(_tabCombatEnabledCheck.Checked ? "ON (Flags = 1)" : "OFF (Flags = 0)")} (unsaved).";
         }
 
         private async void EditMapScript(int offset)
@@ -5314,6 +5374,15 @@ namespace Dragon_Radar
 
         private string NamePrefix(Entity entity) => ScouterName(entity) is { } name ? $"{name}, " : "";
 
+        private string DescribeTriggerEntity(Entity entity, int zeroIdx)
+        {
+            var warps = FindWarps(entity);
+            string cond = entity.TypeId != 0 ? $" if {DescribeTriggerCondition(entity.TypeId)}" : "";
+            if (warps.Count > 0)
+                return $"Warp #{zeroIdx} -> {DescribeWarpTarget(warps[0])} ({entity.Width}x{entity.Height}){cond}";
+            return $"Trigger #{zeroIdx} ({entity.Width}x{entity.Height}){cond}";
+        }
+
         private string DescribeEntityAt(int index)
         {
             var entity = _currentEntities[index];
@@ -5321,9 +5390,7 @@ namespace Dragon_Radar
             return entity.Kind switch
             {
                 // TypeId for a mapTriggers[] trigger is its spawn condition (Condition_Evaluate), 0 for layout triggers.
-                EntityKind.Trigger => entity.TypeId == 0
-                    ? $"Trigger #{n - 1} ({entity.Width}x{entity.Height})"
-                    : $"Trigger #{n - 1} ({entity.Width}x{entity.Height}) if {DescribeTriggerCondition(entity.TypeId)}",
+                EntityKind.Trigger => DescribeTriggerEntity(entity, n - 1),
                 EntityKind.Object => $"Object #{n} — item id {entity.TypeId}",
                 EntityKind.Item => $"Item #{n} — id {entity.TypeId} (position approximate)",
                 EntityKind.Decoration => $"Decoration #{n} — frame {entity.TypeId}",
@@ -5980,7 +6047,7 @@ namespace Dragon_Radar
                 return;
             }
 
-            if (_placingGate && _gateRockCombo.SelectedItem is DecorKind rockKind)
+            if (_placingGate && _selectedDecorKind is { } rockKind)
             {
                 int x = e.Location.X, y = e.Location.Y;
                 if (_snapGridCheck.Checked) { x = (int)Math.Round(x / (double)TileSize) * TileSize; y = (int)Math.Round(y / (double)TileSize) * TileSize; }
@@ -6787,26 +6854,18 @@ namespace Dragon_Radar
             if (propertiesTabPage.Controls.Count == 0) return;
             propertiesTabPage.SuspendLayout();
             int top = propertiesTabPage.Controls.Count - 1;
+            if (_triggerActivationPanel != null && _triggerActivationPanel.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(_triggerActivationPanel, top--);
             if (_entityBrowserGroup != null && _entityBrowserGroup.Parent == propertiesTabPage)
                 propertiesTabPage.Controls.SetChildIndex(_entityBrowserGroup, top--);
-            if (isEnemy)
-            {
-                if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(_actionsBox, top--);
-                if (_enemyBehaviourPanel != null && _enemyBehaviourPanel.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(_enemyBehaviourPanel, top--);
-                if (propertiesGroupBox.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(propertiesGroupBox, top--);
-                if (_enemyStatsPanel != null && _enemyStatsPanel.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(_enemyStatsPanel, top);
-            }
-            else
-            {
-                if (propertiesGroupBox.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(propertiesGroupBox, top--);
-                if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
-                    propertiesTabPage.Controls.SetChildIndex(_actionsBox, top);
-            }
+            if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(_actionsBox, top--);
+            if (isEnemy && _enemyBehaviourPanel != null && _enemyBehaviourPanel.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(_enemyBehaviourPanel, top--);
+            if (propertiesGroupBox.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(propertiesGroupBox, top--);
+            if (isEnemy && _enemyStatsPanel != null && _enemyStatsPanel.Parent == propertiesTabPage)
+                propertiesTabPage.Controls.SetChildIndex(_enemyStatsPanel, top);
             propertiesTabPage.ResumeLayout(true);
         }
 
