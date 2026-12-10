@@ -45,7 +45,7 @@ namespace DBZKit
             var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(12, 4, 6, 6) };
             right.Controls.AddRange([_title, form, Heading("Where the game uses it"), _sites,
                 Note("Names are only for you (kept in the ROM by DBZKit; the game ignores them). Flags 307-407 are unused by the game: use them for new " +
-                     "quests, gates and events (Zenkai: SetStoryFlag / ClearStoryFlag / StackTestStoryFlag). Flags 408 and up are not story flags: they " +
+                     "quests, gates and events (Zenkai: SetStoryFlag / ClearStoryFlag / StoryFlag). Flags 408 and up are not story flags: they " +
                      "are the \"visited this area\" bits the game sets on every map, so don't use them. Places only show when the flag is a fixed number.", 620)]);
             Body.Controls.Add(right); Body.Controls.Add(left);
         }

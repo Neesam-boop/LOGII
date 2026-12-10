@@ -2342,10 +2342,10 @@ namespace Dragon_Radar
 
         private static string MapWarpOpcodeName(int stepIndex) => stepIndex switch
         {
-            35 => "LoadMapWithEntities",
-            36 => "LoadMapNoEntities",
-            38 => "WarpToMapWithEntities",
-            39 => "WarpToMapNoEntities",
+            35 => "LoadMapWithSpawns",
+            36 => "LoadMapNoSpawns",
+            38 => "WarpToMapWithSpawns",
+            39 => "WarpToMapNoSpawns",
             _ => $"Op{stepIndex}"
         };
 
@@ -2780,14 +2780,14 @@ namespace Dragon_Radar
 
             AddCopy($"Copy {x}, {y}", $"{x}, {y}");
             _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
-            AddCopy($"WarpToMapWithEntities({z}, {a}, {v}, {x}, {y});", $"WarpToMapWithEntities({z}, {a}, {v}, {x}, {y});");
-            AddCopy($"WarpToMapNoEntities({z}, {a}, {v}, {x}, {y});", $"WarpToMapNoEntities({z}, {a}, {v}, {x}, {y});");
-            AddCopy($"LoadMapWithEntities({z}, {a}, {v}, {x}, {y});", $"LoadMapWithEntities({z}, {a}, {v}, {x}, {y});");
-            AddCopy($"LoadMapNoEntities({z}, {a}, {v}, {x}, {y});", $"LoadMapNoEntities({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"WarpToMapWithSpawns({z}, {a}, {v}, {x}, {y});", $"WarpToMapWithSpawns({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"WarpToMapNoSpawns({z}, {a}, {v}, {x}, {y});", $"WarpToMapNoSpawns({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"LoadMapWithSpawns({z}, {a}, {v}, {x}, {y});", $"LoadMapWithSpawns({z}, {a}, {v}, {x}, {y});");
+            AddCopy($"LoadMapNoSpawns({z}, {a}, {v}, {x}, {y});", $"LoadMapNoSpawns({z}, {a}, {v}, {x}, {y});");
             _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
             AddCopy($"WalkToPosition(0, {x}, {y});", $"WalkToPosition(0, {x}, {y});");
             AddCopy($"FlyToPosition(0, {x}, {y});", $"FlyToPosition(0, {x}, {y});");
-            AddCopy($"SetEntityPositionInstant(0, {x}, {y});", $"SetEntityPositionInstant(0, {x}, {y});");
+            AddCopy($"SetCharPositionInstant(0, {x}, {y});", $"SetCharPositionInstant(0, {x}, {y});");
             _pickedCoordsMenu.DropDownItems.Add(new ToolStripSeparator());
             var clear = new ToolStripMenuItem("Clear point marker");
             clear.Click += (_, _) =>
@@ -2800,8 +2800,9 @@ namespace Dragon_Radar
         }
 
         private abstract record PreviewStep;
-        private sealed record PreviewMoveStep(int CharId, int TargetX, int TargetY, bool Instant, bool Fly) : PreviewStep;
+        private sealed record PreviewMoveStep(int CharId, int TargetX, int TargetY, bool Instant, bool Fly, bool Relative = false, bool Glide = false) : PreviewStep;
         private sealed record PreviewSpawnStep(int CharId, int X, int Y) : PreviewStep;
+        private sealed record PreviewDespawnStep(int CharId) : PreviewStep;
         private sealed record PreviewWarpStep(int Zone, int Area, int Variation, int X, int Y) : PreviewStep;
         private sealed record PreviewPanStep(int X, int Y, int Speed) : PreviewStep;
         private sealed record PreviewPathSegment(int CharId, PointF From, PointF To, bool Fly);
@@ -2836,13 +2837,18 @@ namespace Dragon_Radar
         private static string FormatPreviewStepLabel(int index, PreviewStep step) => step switch
         {
             PreviewMoveStep mv => mv.Instant
-                ? $"{index}. Set Pos (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
-                : mv.Fly
-                    ? $"{index}. Fly To (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
-                    : $"{index}. Walk To (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})",
-            PreviewSpawnStep sp => $"{index}. Spawn (Char {sp.CharId} at {sp.X}, {sp.Y})",
-            PreviewWarpStep wp => $"{index}. Warp To (Zone {wp.Zone}, Area {wp.Area} @ {wp.X}, {wp.Y})",
-            PreviewPanStep pn => $"{index}. Pan Camera ({pn.X}, {pn.Y})",
+                ? $"{index}. SetCharPosition (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
+                : mv.Relative
+                    ? $"{index}. WalkByOffset (Char {mv.CharId} += {mv.TargetX}, {mv.TargetY})"
+                    : mv.Glide
+                        ? $"{index}. GlideToPosition (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
+                        : mv.Fly
+                            ? $"{index}. FlyToPosition (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
+                            : $"{index}. WalkToPosition (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})",
+            PreviewSpawnStep sp => $"{index}. SpawnCharacter (Char {sp.CharId} at {sp.X}, {sp.Y})",
+            PreviewDespawnStep ds => $"{index}. DespawnCharacter (Char {ds.CharId})",
+            PreviewWarpStep wp => $"{index}. WarpToMap (Zone {wp.Zone}, Area {wp.Area} @ {wp.X}, {wp.Y})",
+            PreviewPanStep pn => $"{index}. PanCamera ({pn.X}, {pn.Y})",
             _ => $"{index}. Command"
         };
 
@@ -3054,10 +3060,24 @@ namespace Dragon_Radar
                             var a = pushed.Skip(pushed.Count - 3).ToArray();
                             steps.Add(new PreviewSpawnStep((int)a[0], (int)a[1], (int)a[2]));
                         }
-                        else if (ins.StepIndex is 53 or 54 or 62 && pushed.Count >= 3)
+                        else if (ins.StepIndex == 52 && pushed.Count >= 1)
+                        {
+                            steps.Add(new PreviewDespawnStep((int)pushed[^1]));
+                        }
+                        else if (ins.StepIndex is 53 or 54 or 62 or 144 && pushed.Count >= 3)
                         {
                             var a = pushed.Skip(pushed.Count - 3).ToArray();
-                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: ins.StepIndex == 62, Fly: ins.StepIndex == 54));
+                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: ins.StepIndex is 62 or 144, Fly: ins.StepIndex == 54));
+                        }
+                        else if (ins.StepIndex == 89 && pushed.Count >= 4)
+                        {
+                            var a = pushed.Skip(pushed.Count - 4).ToArray();
+                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[2], (int)a[3], Instant: false, Fly: false, Relative: true));
+                        }
+                        else if (ins.StepIndex == 136 && pushed.Count >= 4)
+                        {
+                            var a = pushed.Skip(pushed.Count - 4).ToArray();
+                            steps.Add(new PreviewMoveStep((int)a[0], (int)a[1], (int)a[2], Instant: false, Fly: false, Glide: true));
                         }
                     }
                     pushed.Clear();
@@ -3220,6 +3240,13 @@ namespace Dragon_Radar
                     _previewStepIdx++;
                     continue;
                 }
+                if (step is PreviewDespawnStep ds)
+                {
+                    _previewCharPos.Remove(ds.CharId);
+                    statusLabel.Text = $"Preview: DespawnCharacter({ds.CharId})";
+                    _previewStepIdx++;
+                    continue;
+                }
                 if (step is PreviewPanStep pan)
                 {
                     CenterMapOn(pan.X, pan.Y);
@@ -3240,19 +3267,26 @@ namespace Dragon_Radar
                 if (step is PreviewMoveStep mv)
                 {
                     if (!_previewCharPos.TryGetValue(mv.CharId, out var from))
-                        from = new PointF(mv.TargetX, mv.TargetY);
+                        from = mv.Relative ? new PointF(0, 0) : new PointF(mv.TargetX, mv.TargetY);
+                    var to = mv.Relative ? new PointF(from.X + mv.TargetX, from.Y + mv.TargetY) : new PointF(mv.TargetX, mv.TargetY);
+                    if (mv.Relative)
+                    {
+                        mv = mv with { TargetX = (int)Math.Round(to.X), TargetY = (int)Math.Round(to.Y), Relative = false };
+                        _previewSteps[_previewStepIdx] = mv;
+                    }
                     _previewStepFrom = from;
                     if (mv.Instant)
                     {
-                        _previewCompletedPaths.Add(new PreviewPathSegment(mv.CharId, from, new PointF(mv.TargetX, mv.TargetY), false));
-                        _previewCharPos[mv.CharId] = new PointF(mv.TargetX, mv.TargetY);
-                        statusLabel.Text = $"Preview: Char #{mv.CharId} teleported to ({mv.TargetX}, {mv.TargetY})";
+                        _previewCompletedPaths.Add(new PreviewPathSegment(mv.CharId, from, to, false));
+                        _previewCharPos[mv.CharId] = to;
+                        statusLabel.Text = $"Preview: Char #{mv.CharId} set to ({(int)to.X}, {(int)to.Y})";
                         _previewStepIdx++;
                         continue;
                     }
                     _previewProgress = 0f;
                     CenterMapOn((int)from.X, (int)from.Y);
-                    statusLabel.Text = $"Preview: Char #{mv.CharId} {(mv.Fly ? "flying" : "walking")} ({from.X:0},{from.Y:0}) -> ({mv.TargetX}, {mv.TargetY})";
+                    string action = mv.Glide ? "gliding" : mv.Fly ? "flying" : "walking";
+                    statusLabel.Text = $"Preview: Char #{mv.CharId} {action} ({from.X:0},{from.Y:0}) -> ({(int)to.X}, {(int)to.Y})";
                     mapPictureBox.Invalidate();
                     return;
                 }
@@ -5059,9 +5093,9 @@ namespace Dragon_Radar
                 if (_currentEntry != null)
                 {
                     int rz = _currentEntry.Zone, ra = _currentEntry.Area, rv = Math.Max(1, (int)_currentEntry.Variation);
-                    emptyMenu.Items.Add($"Copy WarpToMapWithEntities({rz}, {ra}, {rv}, {rx}, {ry});", null, (_, _) =>
+                    emptyMenu.Items.Add($"Copy WarpToMapWithSpawns({rz}, {ra}, {rv}, {rx}, {ry});", null, (_, _) =>
                     {
-                        string s = $"WarpToMapWithEntities({rz}, {ra}, {rv}, {rx}, {ry});";
+                        string s = $"WarpToMapWithSpawns({rz}, {ra}, {rv}, {rx}, {ry});";
                         Clipboard.SetText(s);
                         statusLabel.Text = $"Copied: {s}";
                     });
@@ -7082,7 +7116,7 @@ namespace Dragon_Radar
             : DescribeWarp(new DoorWarp(0, 0, t.Zone, t.Area, t.Variation, t.X, t.Y));
 
         // Every warp a trigger makes: a door's destination, the LoadMap/WarpToMap calls (action opcodes 35/36/38/39, each
-        // popping zone, area, variation, x, y), and in-map warps -- FlyToPosition (54) or SetEntityPositionInstant (62) on
+        // popping zone, area, variation, x, y), and in-map warps -- FlyToPosition (54) or SetCharPositionInstant (62) on
         // character 0, the player (each popping character, x, y; e.g. Snowy Highlands' ice crystals) -- in its script or
         // in its dialogue's script steps.
         private List<WarpTarget> FindWarps(Entity entity)

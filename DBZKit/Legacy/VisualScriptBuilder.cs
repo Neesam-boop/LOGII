@@ -42,12 +42,12 @@ namespace Legacy
             SetCharHp,
             SetCharEp,
             SetSpecialAttack,
-            PlayDamageEffect,
+            ShowCharDamageEffect,
             FireKiBlast,
             FlashScreenColor,
             RegisterScouter,
-            DrawBossHealthBar,
-            RemoveDecoration,
+            ShowBossHealthBar,
+            HideDecoration,
             StoryFlag,
             SpawnItem,
             RemoveItem,
@@ -230,12 +230,12 @@ namespace Legacy
             AddBtn("Set Char HP", () => new VisualStep { Kind = StepKind.SetCharHp, A = 0, B = 500 });
             AddBtn("Set Char EP", () => new VisualStep { Kind = StepKind.SetCharEp, A = 1, B = 500 });
             AddBtn("Special Attack", () => new VisualStep { Kind = StepKind.SetSpecialAttack, A = 0, B = 1 });
-            AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.PlayDamageEffect, A = 68 });
+            AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.ShowCharDamageEffect, A = 68 });
             AddBtn("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 });
             AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
-            AddBtn("Boss HP Bar", () => new VisualStep { Kind = StepKind.DrawBossHealthBar, A = 48 });
+            AddBtn("Boss HP Bar", () => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = 48 });
             AddBtn("Scouter Entry", () => new VisualStep { Kind = StepKind.RegisterScouter, A = 0 });
-            AddBtn("Remove Decor", () => new VisualStep { Kind = StepKind.RemoveDecoration, A = 0 });
+            AddBtn("Remove Decor", () => new VisualStep { Kind = StepKind.HideDecoration, A = 0 });
             AddBtn("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 });
             AddBtn("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 });
             AddBtn("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 });
@@ -413,12 +413,12 @@ namespace Legacy
             StepKind.SetCharHp => $"Set Char HP: {CharName(s.A)} -> {s.B}",
             StepKind.SetCharEp => $"Set Char EP: {CharName(s.A)} -> {s.B}",
             StepKind.SetSpecialAttack => $"Special Attack: {CharName(s.A)} -> {(SpecialAttackTypes.FirstOrDefault(x => x.Id == s.B)?.Name ?? $"Type #{s.B}")}",
-            StepKind.PlayDamageEffect => $"Damage Effect: {CharName(s.A)}",
+            StepKind.ShowCharDamageEffect => $"Damage Effect: {CharName(s.A)}",
             StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
             StepKind.RegisterScouter => $"Register Scouter: {ScouterName(s.A)}",
-            StepKind.DrawBossHealthBar => $"Boss Health Bar: {EnemyName(s.A)}",
-            StepKind.RemoveDecoration => $"Remove Decoration: #{s.A}",
+            StepKind.ShowBossHealthBar => $"Boss Health Bar: {EnemyName(s.A)}",
+            StepKind.HideDecoration => $"Remove Decoration: #{s.A}",
             StepKind.StoryFlag => s.B switch
             {
                 0 => $"Set Story Flag {s.A}",
@@ -519,7 +519,7 @@ namespace Legacy
                         lines.Add($"{pad}{fn}({s.A}, {s.B}); // {CharName(s.A)} - {PoseName(s.B)}");
                         break;
                     case StepKind.SetActiveNpc:
-                        lines.Add($"{pad}SetActiveEntity({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}SetActiveChar({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.WalkToPosition:
                         lines.Add($"{pad}WalkToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
@@ -528,25 +528,25 @@ namespace Legacy
                         lines.Add($"{pad}FlyToPosition({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
                         break;
                     case StepKind.SetFacing:
-                        lines.Add($"{pad}SetEntityFacing({s.A}, {s.B}); // {CharName(s.A)} - {DirName(s.B)}");
+                        lines.Add($"{pad}SetCharFacing({s.A}, {s.B}); // {CharName(s.A)} - {DirName(s.B)}");
                         break;
                     case StepKind.DespawnNpc:
-                        lines.Add($"{pad}DespawnEntity({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}DespawnCharacter({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.FindCharacter:
-                        lines.Add($"{pad}FindCharacterEntity({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}ShowDecoration({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.SpawnCharacter:
-                        lines.Add($"{pad}SpawnCharacterEntity({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        lines.Add($"{pad}SpawnCharacter({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
                         break;
                     case StepKind.SetPositionInstant:
-                        lines.Add($"{pad}SetEntityPositionInstant({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        lines.Add($"{pad}SetCharPositionInstant({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
                         break;
                     case StepKind.SetVelocity:
-                        lines.Add($"{pad}EntitySetVelocity({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
+                        lines.Add($"{pad}SetPlayerEffect({s.A}, {s.B}, {s.C}); // {CharName(s.A)}");
                         break;
                     case StepKind.WaitTouchPlayer:
-                        lines.Add($"{pad}EntityWaitTouchPlayer({s.A}); // {CharName(s.A)}");
+                        lines.Add($"{pad}WaitTouchChar({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.SetFollow:
                         lines.Add($"{pad}SetEntityFollow({s.A}, {s.B}); // {CharName(s.A)} -> {CharName(s.B)}");
@@ -563,11 +563,11 @@ namespace Legacy
                     case StepKind.SetSpecialAttack:
                         lines.Add($"{pad}SetCharacterSpecialAttack({s.A}, {s.B}); // {CharName(s.A)}");
                         break;
-                    case StepKind.PlayDamageEffect:
-                        lines.Add($"{pad}PlayDamageEffect({s.A}); // {CharName(s.A)}");
+                    case StepKind.ShowCharDamageEffect:
+                        lines.Add($"{pad}ShowCharDamageEffect({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.FireKiBlast:
-                        lines.Add($"{pad}NPCFireKiBlastAtEntity({s.A}, {s.B}, {s.C}); // {CharName(s.A)} -> {CharName(s.B)}");
+                        lines.Add($"{pad}FireKiBlastAtChar({s.A}, {s.B}, {s.C}); // {CharName(s.A)} -> {CharName(s.B)}");
                         break;
                     case StepKind.FlashScreenColor:
                         lines.Add($"{pad}FlashScreenColor({s.A}, {s.B}, {s.C}, {s.D}, {s.E}); // {CharName(s.A)}");
@@ -575,17 +575,17 @@ namespace Legacy
                     case StepKind.RegisterScouter:
                         lines.Add($"{pad}RegisterScouterEntry({s.A}); // {ScouterName(s.A)}");
                         break;
-                    case StepKind.DrawBossHealthBar:
-                        lines.Add($"{pad}DrawBossHealthBar({s.A}); // {EnemyName(s.A)}");
+                    case StepKind.ShowBossHealthBar:
+                        lines.Add($"{pad}ShowBossHealthBar({s.A}); // {EnemyName(s.A)}");
                         break;
-                    case StepKind.RemoveDecoration:
-                        lines.Add($"{pad}RemoveDecoration({s.A});");
+                    case StepKind.HideDecoration:
+                        lines.Add($"{pad}HideDecoration({s.A});");
                         break;
                     case StepKind.StoryFlag:
                         if (s.B == 0) lines.Add($"{pad}SetStoryFlag({s.A});");
                         else if (s.B == 1) lines.Add($"{pad}ClearStoryFlag({s.A});");
-                        else if (s.B == 2) lines.Add($"{pad}StackTestStoryFlag({s.A});");
-                        else lines.Add($"{pad}StackTestStoryFlagNot({s.A});");
+                        else if (s.B == 2) lines.Add($"{pad}StoryFlag({s.A});");
+                        else lines.Add($"{pad}StoryFlagNot({s.A});");
                         break;
                     case StepKind.SpawnItem:
                         lines.Add($"{pad}SpawnItem({s.A}); // {ItemName(s.A)}");
@@ -603,20 +603,20 @@ namespace Legacy
                         lines.Add($"{pad}TriggerMapEvent({s.A});");
                         break;
                     case StepKind.PlaySfxChar:
-                        lines.Add($"{pad}PlaySFX({s.A}, {s.B}); // {CharName(s.A)}");
+                        lines.Add($"{pad}PlayCharSFX({s.A}, {s.B}); // {CharName(s.A)}");
                         break;
                     case StepKind.PlayMusic:
                         lines.Add($"{pad}PlayMusic({s.A});");
                         break;
                     case StepKind.WarpToMap:
-                        string warpFn = s.Flag ? "WarpToMapWithEntities" : "WarpToMapNoEntities";
+                        string warpFn = s.Flag ? "WarpToMapWithSpawns" : "WarpToMapNoSpawns";
                         lines.Add($"{pad}{warpFn}({s.A}, {s.B}, {s.C}, {s.D}, {s.E});");
                         break;
                     case StepKind.WaitFrames:
                         lines.Add($"{pad}WaitFrames({s.A});");
                         break;
                     case StepKind.PlayerVisible:
-                        lines.Add($"{pad}SetPlayerVisible({s.A});");
+                        lines.Add($"{pad}SetCutsence({s.A});");
                         break;
                     case StepKind.FadeScreen:
                         string fadeFn = s.A switch { 1 => "FadeFromWhite", 2 => "FadeToWhite", 3 => "WhiteFadeOut", _ => "FadeOut" };
@@ -632,9 +632,9 @@ namespace Legacy
                     case StepKind.IfStart:
                         string cond = s.B switch
                         {
-                            0 => $"StackTestStoryFlag({s.A})",
-                            1 => $"StackTestStoryFlagNot({s.A})",
-                            _ => string.IsNullOrWhiteSpace(s.TextArg) ? "StackTestStoryFlag(0)" : s.TextArg,
+                            0 => $"StoryFlag({s.A})",
+                            1 => $"StoryFlagNot({s.A})",
+                            _ => string.IsNullOrWhiteSpace(s.TextArg) ? "StoryFlag(0)" : s.TextArg,
                         };
                         lines.Add($"{pad}if ({cond}) {{");
                         indent++;
@@ -776,8 +776,8 @@ namespace Legacy
                 if (ifM.Success)
                 {
                     string cond = ifM.Groups[1].Value.Trim();
-                    var fSet = Regex.Match(cond, @"^StackTestStoryFlag\s*\(\s*(\d+)\s*\)$");
-                    var fNot = Regex.Match(cond, @"^StackTestStoryFlagNot\s*\(\s*(\d+)\s*\)$");
+                    var fSet = Regex.Match(cond, @"^StoryFlag\s*\(\s*(\d+)\s*\)$");
+                    var fNot = Regex.Match(cond, @"^StoryFlagNot\s*\(\s*(\d+)\s*\)$");
                     if (fSet.Success)
                         _steps.Add(new VisualStep { Kind = StepKind.IfStart, A = int.Parse(fSet.Groups[1].Value), B = 0 });
                     else if (fNot.Success)
@@ -809,44 +809,44 @@ namespace Legacy
                 {
                     ("SetEntityAnimation", 2) => new VisualStep { Kind = StepKind.PlayAnimation, A = args[0], B = args[1], Flag = true },
                     ("SetEntityAnimationNoWait", 2) => new VisualStep { Kind = StepKind.PlayAnimation, A = args[0], B = args[1], Flag = false },
-                    ("SetActiveEntity", 1) => new VisualStep { Kind = StepKind.SetActiveNpc, A = args[0] },
+                    ("SetActiveChar", 1) => new VisualStep { Kind = StepKind.SetActiveNpc, A = args[0] },
                     ("WalkToPosition", 3) => new VisualStep { Kind = StepKind.WalkToPosition, A = args[0], B = args[1], C = args[2] },
                     ("FlyToPosition", 3) => new VisualStep { Kind = StepKind.FlyToPosition, A = args[0], B = args[1], C = args[2] },
-                    ("SetEntityFacing", 2) => new VisualStep { Kind = StepKind.SetFacing, A = args[0], B = args[1] },
-                    ("DespawnEntity", 1) => new VisualStep { Kind = StepKind.DespawnNpc, A = args[0] },
-                    ("FindCharacterEntity", 1) => new VisualStep { Kind = StepKind.FindCharacter, A = args[0] },
-                    ("SpawnCharacterEntity", 3) => new VisualStep { Kind = StepKind.SpawnCharacter, A = args[0], B = args[1], C = args[2] },
-                    ("SetEntityPositionInstant", 3) => new VisualStep { Kind = StepKind.SetPositionInstant, A = args[0], B = args[1], C = args[2] },
-                    ("EntitySetVelocity", 3) => new VisualStep { Kind = StepKind.SetVelocity, A = args[0], B = args[1], C = args[2] },
-                    ("EntityWaitTouchPlayer", 1) => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = args[0] },
+                    ("SetCharFacing", 2) => new VisualStep { Kind = StepKind.SetFacing, A = args[0], B = args[1] },
+                    ("DespawnCharacter", 1) => new VisualStep { Kind = StepKind.DespawnNpc, A = args[0] },
+                    ("ShowDecoration", 1) => new VisualStep { Kind = StepKind.FindCharacter, A = args[0] },
+                    ("SpawnCharacter", 3) => new VisualStep { Kind = StepKind.SpawnCharacter, A = args[0], B = args[1], C = args[2] },
+                    ("SetCharPositionInstant", 3) => new VisualStep { Kind = StepKind.SetPositionInstant, A = args[0], B = args[1], C = args[2] },
+                    ("SetPlayerEffect", 3) => new VisualStep { Kind = StepKind.SetVelocity, A = args[0], B = args[1], C = args[2] },
+                    ("WaitTouchChar", 1) => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = args[0] },
                     ("SetEntityFollow", 2) => new VisualStep { Kind = StepKind.SetFollow, A = args[0], B = args[1] },
                     ("SetCharacterTransformation", 2) => new VisualStep { Kind = StepKind.TransformCharacter, A = args[0], B = args[1] },
                     ("SetCharHP", 2) => new VisualStep { Kind = StepKind.SetCharHp, A = args[0], B = args[1] },
                     ("SetCharEP", 2) => new VisualStep { Kind = StepKind.SetCharEp, A = args[0], B = args[1] },
                     ("SetCharacterSpecialAttack", 2) => new VisualStep { Kind = StepKind.SetSpecialAttack, A = args[0], B = args[1] },
                     ("SetCharacterFlag_Dynamic", 2) => new VisualStep { Kind = StepKind.SetSpecialAttack, A = args[0], B = args[1] },
-                    ("PlayDamageEffect", 1) => new VisualStep { Kind = StepKind.PlayDamageEffect, A = args[0] },
-                    ("NPCFireKiBlastAtEntity", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
+                    ("ShowCharDamageEffect", 1) => new VisualStep { Kind = StepKind.ShowCharDamageEffect, A = args[0] },
+                    ("FireKiBlastAtChar", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
                     ("FlashScreenColor", 5) => new VisualStep { Kind = StepKind.FlashScreenColor, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
                     ("RegisterScouterEntry", 1) => new VisualStep { Kind = StepKind.RegisterScouter, A = args[0] },
-                    ("DrawBossHealthBar", 1) => new VisualStep { Kind = StepKind.DrawBossHealthBar, A = args[0] },
-                    ("RemoveDecoration", 1) => new VisualStep { Kind = StepKind.RemoveDecoration, A = args[0] },
+                    ("ShowBossHealthBar", 1) => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = args[0] },
+                    ("HideDecoration", 1) => new VisualStep { Kind = StepKind.HideDecoration, A = args[0] },
                     ("SetStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 0 },
                     ("ClearStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 1 },
-                    ("StackTestStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 2 },
-                    ("StackTestStoryFlagNot", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 3 },
+                    ("StoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 2 },
+                    ("StoryFlagNot", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 3 },
                     ("SpawnItem", >= 1) => new VisualStep { Kind = StepKind.SpawnItem, A = args[0] },
                     ("RemoveItem", >= 1) => new VisualStep { Kind = StepKind.RemoveItem, A = args[0] },
                     ("PlayAudio", 1) => new VisualStep { Kind = StepKind.PlayAudio, A = args[0] },
                     ("PlayAudioBlocking", 2) => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = args[0], B = args[1] },
                     ("TriggerMapEvent", 1) => new VisualStep { Kind = StepKind.TriggerMapEvent, A = args[0] },
-                    ("PlaySFX", 2) => new VisualStep { Kind = StepKind.PlaySfxChar, A = args[0], B = args[1] },
+                    ("PlayCharSFX", 2) => new VisualStep { Kind = StepKind.PlaySfxChar, A = args[0], B = args[1] },
                     ("PlayMusic", 1) => new VisualStep { Kind = StepKind.PlayMusic, A = args[0] },
-                    ("WarpToMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
-                    ("LoadMapWithEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
-                    ("WarpToMapNoEntities", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = false },
+                    ("WarpToMapWithSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
+                    ("LoadMapWithSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = true },
+                    ("WarpToMapNoSpawns", 5) => new VisualStep { Kind = StepKind.WarpToMap, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4], Flag = false },
                     ("WaitFrames", 1) => new VisualStep { Kind = StepKind.WaitFrames, A = args[0] },
-                    ("SetPlayerVisible", 1) => new VisualStep { Kind = StepKind.PlayerVisible, A = args[0] },
+                    ("SetCutsence", 1) => new VisualStep { Kind = StepKind.PlayerVisible, A = args[0] },
                     ("FadeOut", 1) => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = args[0] },
                     ("FadeFromWhite", 1) => new VisualStep { Kind = StepKind.FadeScreen, A = 1, B = args[0] },
                     ("FadeToWhite", 1) => new VisualStep { Kind = StepKind.FadeScreen, A = 2, B = args[0] },
@@ -1165,7 +1165,7 @@ namespace Legacy
                 case StepKind.DespawnNpc:
                 case StepKind.FindCharacter:
                 case StepKind.WaitTouchPlayer:
-                case StepKind.PlayDamageEffect:
+                case StepKind.ShowCharDamageEffect:
                 case StepKind.WalkToPosition:
                 case StepKind.FlyToPosition:
                 case StepKind.SpawnCharacter:
@@ -1194,7 +1194,7 @@ namespace Legacy
                         {
                             StepKind.WalkToPosition => 1,
                             StepKind.FlyToPosition => 12,
-                            StepKind.PlayDamageEffect => 2,
+                            StepKind.ShowCharDamageEffect => 2,
                             _ => 0,
                         };
                         StartAnimPreview(s.A, pose, pic, s.Kind == StepKind.SetFacing ? s.B : null);
@@ -1271,7 +1271,7 @@ namespace Legacy
                         break;
                     }
 
-                case StepKind.DrawBossHealthBar:
+                case StepKind.ShowBossHealthBar:
                     {
                         var pic = MakePreviewBox();
                         BuildWithPreview(add =>
@@ -1297,7 +1297,7 @@ namespace Legacy
                         break;
                     }
 
-                case StepKind.RemoveDecoration:
+                case StepKind.HideDecoration:
                     {
                         var pic = MakePreviewBox();
                         string note = _layoutOffset <= 0 ? "Open from Dragon Radar to preview area decorations." : "";
@@ -1404,7 +1404,7 @@ namespace Legacy
 
                 case StepKind.WarpToMap:
                     var warpMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, Enabled = !_readOnly };
-                    warpMode.Items.AddRange(new object[] { "WarpToMapWithEntities", "WarpToMapNoEntities" });
+                    warpMode.Items.AddRange(new object[] { "WarpToMapWithSpawns", "WarpToMapNoSpawns" });
                     warpMode.SelectedIndex = s.Flag ? 0 : 1;
                     warpMode.SelectedIndexChanged += (_, _) => { s.Flag = warpMode.SelectedIndex == 0; RefreshList(idx); EmitCode(); };
                     AddRow("Warp Type:", warpMode);

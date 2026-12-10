@@ -43,10 +43,10 @@ namespace Legacy.Zenkai
             // below. This is what the Quest Log (see Quest-System.md) actually reads --
             // NOT opcode 128/23's two-part "party member flag" system, despite the old
             // name suggesting otherwise.
-            new(19, "StackTestStoryFlag", 1),
-            new(20, "StackTestStoryFlagNot", 1),
-            new(21, "StackGetItemCount", 1),
-            new(22, "StackGetCharLevel", 1),
+            new(19, "StoryFlag", 1),
+            new(20, "StoryFlagNot", 1),
+            new(21, "CheckInventoryItem", 1),
+            new(22, "GetCharLevel", 1),
             // Two-part (category, sub-id) key resolved through g_PartyMemberFlagCategories
             // (68 categories) into g_PartyState+0x231 -- a completely separate storage from
             // opcode 19/20/27/28's story flags above, despite once sharing "Flag" names.
@@ -60,20 +60,20 @@ namespace Legacy.Zenkai
             // "party member flag" system -- it isn't, they're two separate storages.
             new(27, "SetStoryFlag", 1),
             new(28, "ClearStoryFlag", 1),
-            new(29, "FindCharacterEntity", 1),
-            new(30, "RemoveDecoration", 1),
+            new(29, "ShowDecoration", 1),
+            new(30, "HideDecoration", 1),
             // RENAMED 2026-09 (was ShowChoicePrompt -- a guess that never held up): CONFIRMED in-game
             // as a camera pan to (x, y) = camera TOP-LEFT in world px, with a `speed`; uses the same camera-pan constructor
             // (sub_800DF1C) as CenterCameraOnChar and blocks on GameLoop_ExecuteAndWait until done.
             new(31, "PanCameraToPosition", 3, "sub_800977A"),
             new(32, "CenterCameraOnChar", 1),
-            new(33, "SetActiveEntity", 1),
-            new(34, "SetMapRestoreFlag", 1),
-            new(35, "LoadMapWithEntities", 5),
-            new(36, "LoadMapNoEntities", 5),
+            new(33, "SetActiveChar", 1),
+            new(34, "SetLoadMap", 1),
+            new(35, "LoadMapWithSpawns", 5),
+            new(36, "LoadMapNoSpawns", 5),
             new(37, "RestoreMap", 0),
-            new(38, "WarpToMapWithEntities", 5),
-            new(39, "WarpToMapNoEntities", 5),
+            new(38, "WarpToMapWithSpawns", 5),
+            new(39, "WarpToMapNoSpawns", 5),
             new(40, "FadeOut", 1),
             new(41, "FadeFromWhite", 1),
             new(42, "FadeToWhite", 1),
@@ -85,20 +85,20 @@ namespace Legacy.Zenkai
             new(48, "StopAllAudio", 0),
             new(49, "PlayMusic", 1),
             new(50, "StopMusic", 0),
-            new(51, "SpawnCharacterEntity", 3),
-            new(52, "DespawnEntity", 1),
+            new(51, "SpawnCharacter", 3),
+            new(52, "DespawnCharacter", 1),
             // CONFIRMED 2026-09 (user): walks toward the target position (ground pathing), distinct from opcode 54's FlyToPosition (direct/airborne move).
             new(53, "WalkToPosition", 3),
             // RENAMED 2026-09 (was "MoveEntityToPosition") -- CONFIRMED: flies directly to the target position, not ground pathing.
             new(54, "FlyToPosition", 3),
-            new(55, "SetEntityFacing", 2),
+            new(55, "SetCharFacing", 2),
             new(56, "SetEntityFollow", 2),
             new(57, "SetEntityAnimation", 2),
-            new(58, "EntityWaitFrames", 2, "sub_800A044"),
+            new(58, "WaitFramesChar", 2, "sub_800A044"),
             new(59, "Deprecated_CharacterSpecialAttack", 0),
-            new(60, "EntityWaitTouchPlayer", 1, "sub_800A09A"),
+            new(60, "WaitTouchChar", 1, "sub_800A09A"),
             new(61, "Deprecated_CharacterFollow", 0),
-            new(62, "SetEntityPositionInstant", 3, "sub_800A44E"),   // TELEPORT (character index, x, y): confirmed by playing a script that uses it; IDA: BytecodeVM_SetEntityPositionInstant
+            new(62, "SetCharPositionInstant", 3, "sub_800A44E"),   // TELEPORT (character index, x, y): confirmed by playing a script that uses it; IDA: BytecodeVM_SetEntityPositionInstant
             new(63, "BeginCommandBatch", 0),
             new(64, "CommitCommandBatch", 0),
             // Confirmed via 0x800A5BE: plays hardcoded SFX #43 (0x080E15B0 + 0x204) and triggers
@@ -120,33 +120,33 @@ namespace Legacy.Zenkai
             // RENAMED 2026-09-16: was SetCharacterFlag_Bit0. CONFIRMED via IDA
             // (Character_GetActiveCount, 0x8003E00, tests exactly this bit) -- bit0
             // marks a character as an active party member.
-            new(79, "SetCharacterInPartyFlag", 1),
-            new(80, "SetCharacterFlag_Bit1", 1),
-            new(81, "ClearCharacterFlag_Bit1", 1),
-            new(82, "SetCharacterFlag_Bit5", 1),
+            new(79, "SetCharInParty", 1),
+            new(80, "EnableCharToParty", 1),
+            new(81, "DisableCharToParty", 1),
+            new(82, "EnableCharTransformation", 1),
             new(83, "SetCharacterSpecialAttack", 2),
             new(84, "TriggerMapEvent", 1),
-            new(85, "DrawBossHealthBar", 1, "sub_800AB1A"),
-            new(86, "SetPlayerVisible", 1),
+            new(85, "ShowBossHealthBar", 1, "sub_800AB1A"),
+            new(86, "SetCutsence", 1),
             new(87, "SpawnItem", 1),
-            new(88, "FindPlayerEntity", 0, "sub_800AC00"),
+            new(88, "HideBossHealthBar", 0, "sub_800AC00"),
             new(89, "WalkByOffset", 4, "sub_8009D94"),
-            new(90, "DrawBossHealthBarRange", 3, "sub_800AB44"),
+            new(90, "ShowBossHealthBarRange", 3, "sub_800AB44"),
             // RENAMED 2026-09-16: was ClearCharacterFlag_Bit0 -- inverse of SetCharacterInPartyFlag.
-            new(91, "ClearCharacterInPartyFlag", 1),
+            new(91, "RemoveCharInParty", 1),
             new(92, "SpawnItem", 1),
             new(93, "EntityStopMovement", 1, "sub_800A49A"),
-            new(94, "EntitySetVelocity", 3, "sub_800A526"),
-            new(95, "PlayDamageEffect", 1, "sub_800A572"),
-            new(96, "NPCFireKiBlastAtEntity", 3, "sub_800A158"),
+            new(94, "SetPlayerEffect", 3, "sub_800A526"),
+            new(95, "ShowCharDamageEffect", 1, "sub_800A572"),
+            new(96, "FireKiBlastAtChar", 3, "sub_800A158"),
             new(97, "ReturnToTitleScreen", 0),
             new(98, "SetCharacterLevel", 2),
-            new(99, "NPCFireKiBlast", 4, "sub_800A210"),
-            new(100, "SpawnDustCloud", 3, "sub_800A4DA"),
+            new(99, "FireKiBlastChar", 4, "sub_800A210"),
+            new(100, "DustEffect", 3, "sub_800A4DA"),
             new(101, "op_unk101", 2, "sub_800AC5C"),
             new(102, "op_unk102", 2, "sub_800ACAC"),
             new(103, "op_unk103", 4, "sub_800ACEA"),
-            new(104, "DespawnCharacterAndRecordPosition", 2),
+            new(104, "RemoveCharAndRecordPosition", 2),
             new(105, "StackGetCharHP", 1),
             new(106, "StackGetCharEP", 1),
             new(107, "StackGetCharMaxHP", 1),
@@ -154,7 +154,7 @@ namespace Legacy.Zenkai
             new(109, "SetCharHP", 2),
             new(110, "SetCharEP", 2),
             new(111, "PlayAudioVolume", 2),
-            new(112, "PlaySFX", 2, "sub_800AE76"),
+            new(112, "PlayCharSFX", 2, "sub_800AE76"),
             // RENAMED 2026-09-16: were SetSaveExistsFlag_Bit2/Bit3. IDA readers: sub_8004CAC
             // gates the overworld pause-menu shortcuts on bit2 (medium confidence, unverified);
             // sub_8017ACC (world map draw) gates location marker highlighting on bit3 --
@@ -170,7 +170,7 @@ namespace Legacy.Zenkai
             new(121, "SetEntityAnimationNoWait", 2, "sub_800A004"),
             new(122, "DisableWorld", 1),
             new(123, "EnableWorld", 1),
-            new(124, "DrawSprite", 3, "sub_800AEF0"),
+            new(124, "ShowSprite", 3, "sub_800AEF0"),
             new(125, "PlayCredits", 0, "sub_800AF44"),
             new(126, "PushActiveCharIsTransformed", 0),
             new(127, "SpawnMapEntity", 1),
@@ -188,15 +188,15 @@ namespace Legacy.Zenkai
             // ARITY CORRECTED 2026-09-20: was 4. The handler pops FIVE values (charIdx, r, g, b, frames) -- the shipped scripts push five (e.g. 1D 05 62 83 7E 00 00 14).
             new(135, "FlashScreenColor", 5, "sub_800A2C2"),
             new(136, "GlideToPosition", 4, "sub_800A346"),
-            new(137, "NPCFireKamehameha", 2, "sub_800A3A2"),
+            new(137, "FireKamehamehaChar", 2, "sub_800A3A2"),
             new(138, "EnterSleepMode", 0),
             // ARITY CORRECTED 2026-09-20: was 2. The handler pops ONE value (the amount) and gives it to the active party character; every shipped call is AddEXP(amount).
             new(139, "AddEXP", 1),
-            new(140, "LockEntityPose", 2, "sub_8009F3C"),
+            new(140, "LockCharPose", 2, "sub_8009F3C"),
             new(141, "RegisterScouterEntry", 1),
-            new(142, "NPCFireBigBangAtEntity", 3, "sub_800A1B4"),
-            new(143, "PushEntityPosition", 1),
-            new(144, "SetEntityPosition", 3),
+            new(142, "FireBigBangAtChar", 3, "sub_800A1B4"),
+            new(143, "PushCharPosition", 1),
+            new(144, "SetCharPosition", 3),
         };
 
         internal static readonly Dictionary<int, OpcodeInfo> IndexMap = ByIndex.ToDictionary(o => o.Index);
@@ -215,6 +215,46 @@ namespace Legacy.Zenkai
         {
             var map = ByIndex.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.OrderBy(o => o.Index).First());
             map["SetCharacterFlag_Dynamic"] = IndexMap[83];
+            map["StackTestStoryFlag"] = IndexMap[19];
+            map["StackTestStoryFlagNot"] = IndexMap[20];
+            map["StackGetItemCount"] = IndexMap[21];
+            map["StackGetCharLevel"] = IndexMap[22];
+            map["FindCharacterEntity"] = IndexMap[29];
+            map["RemoveDecoration"] = IndexMap[30];
+            map["SetActiveEntity"] = IndexMap[33];
+            map["SetMapRestoreFlag"] = IndexMap[34];
+            map["LoadMapWithEntities"] = IndexMap[35];
+            map["LoadMapNoEntities"] = IndexMap[36];
+            map["WarpToMapWithEntities"] = IndexMap[38];
+            map["WarpToMapNoEntities"] = IndexMap[39];
+            map["SpawnCharacterEntity"] = IndexMap[51];
+            map["DespawnEntity"] = IndexMap[52];
+            map["SetEntityFacing"] = IndexMap[55];
+            map["EntityWaitFrames"] = IndexMap[58];
+            map["EntityWaitTouchPlayer"] = IndexMap[60];
+            map["SetEntityPositionInstant"] = IndexMap[62];
+            map["SetCharacterInPartyFlag"] = IndexMap[79];
+            map["SetCharacterFlag_Bit1"] = IndexMap[80];
+            map["ClearCharacterFlag_Bit1"] = IndexMap[81];
+            map["SetCharacterFlag_Bit5"] = IndexMap[82];
+            map["DrawBossHealthBar"] = IndexMap[85];
+            map["SetPlayerVisible"] = IndexMap[86];
+            map["FindPlayerEntity"] = IndexMap[88];
+            map["DrawBossHealthBarRange"] = IndexMap[90];
+            map["ClearCharacterInPartyFlag"] = IndexMap[91];
+            map["EntitySetVelocity"] = IndexMap[94];
+            map["PlayDamageEffect"] = IndexMap[95];
+            map["NPCFireKiBlastAtEntity"] = IndexMap[96];
+            map["NPCFireKiBlast"] = IndexMap[99];
+            map["SpawnDustCloud"] = IndexMap[100];
+            map["DespawnCharacterAndRecordPosition"] = IndexMap[104];
+            map["PlaySFX"] = IndexMap[112];
+            map["DrawSprite"] = IndexMap[124];
+            map["NPCFireKamehameha"] = IndexMap[137];
+            map["LockEntityPose"] = IndexMap[140];
+            map["NPCFireBigBangAtEntity"] = IndexMap[142];
+            map["PushEntityPosition"] = IndexMap[143];
+            map["SetEntityPosition"] = IndexMap[144];
             return map;
         }
 

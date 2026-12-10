@@ -192,11 +192,11 @@ namespace Legacy
                 uint type = cond >> 16;
                 string text;
                 if (cond == 0)
-                    text = "// No condition: this always appears.\r\n// To gate it, end with a value that is true when it should appear, e.g.:\r\n//   StackTestStoryFlag(191);\r\n";
+                    text = "// No condition: this always appears.\r\n// To gate it, end with a value that is true when it should appear, e.g.:\r\n//   StoryFlag(191);\r\n";
                 else if (type == 1)
-                    text = $"StackTestStoryFlag({cond & 0xFFFF});";
+                    text = $"StoryFlag({cond & 0xFFFF});";
                 else if (type == 2)
-                    text = $"StackTestStoryFlagNot({cond & 0xFFFF});";
+                    text = $"StoryFlagNot({cond & 0xFFFF});";
                 else if (type == 3)
                 {
                     text = "// (one-shot flag test: shows once, then clears its flag)";

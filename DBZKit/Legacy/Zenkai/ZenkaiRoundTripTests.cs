@@ -43,24 +43,24 @@ namespace Legacy.Zenkai
             // quest-condition script -- disassembly must read like source (no temp vars,
             // no raw-opcode comments) AND reassemble byte-identical.
             TestReadableRoundTrip("if/else with inline compare", @"
-if (StackGetItemCount(0) == 1)
+if (CheckInventoryItem(0) == 1)
     RemoveItem(0);
 else
     PickUpItem(1);
 ", Check);
             TestReadableRoundTrip("bare flag condition (script result)", @"
-StackTestStoryFlag(191); // script result
+StoryFlag(191); // script result
 ", Check);
             // Empty else (Jump over nothing) must not print an `else { }` block.
             {
-                byte[] b = ZenkaiAssembler.Assemble("if (StackTestStoryFlag(1)) SetEntityFacing(0, 1); else { }");
+                byte[] b = ZenkaiAssembler.Assemble("if (StoryFlag(1)) SetCharFacing(0, 1); else { }");
                 string t = ZenkaiDisassembler.Disassemble(b);
                 Check("empty else is omitted", !t.Contains("else"), t);
             }
             // The reported shape: an if, then a bare literal left on the stack at END.
             TestReadableRoundTrip("return literal after if", @"
-if (StackTestStoryFlag(1))
-    SetEntityFacing(0, 1);
+if (StoryFlag(1))
+    SetCharFacing(0, 1);
 return 2;
 ", Check);
             // `;` is optional on return; a bare `return` followed by a call on the next line
@@ -73,7 +73,7 @@ return 2;
                 Check("return: bare return before a call", bare.Length > 0 && bare[0] == 0x11 && bare.Length > 2, string.Join(" ", bare.Select(b => b.ToString("X2"))));
             }
             TestReadableRoundTrip("if on flag test", @"
-if (StackTestStoryFlag(4))
+if (StoryFlag(4))
     SetStoryFlag(2);
 ", Check);
 

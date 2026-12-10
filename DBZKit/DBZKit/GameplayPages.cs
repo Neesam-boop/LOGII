@@ -274,7 +274,7 @@ namespace DBZKit
         private List<(int Slot, bool Joins, string Where)> _partyChanges = [];
         private readonly FlowLayoutPanel _warnings = ProblemPanel();
         private List<(int Slot, int Sprite, string Where)> _assignments = [];
-        // Poses cutscenes make the player (whoever is being played) show: NPCFireKiBlast(0, ...) etc. (ScriptScan.ScriptedAttacks).
+        // Poses cutscenes make the player (whoever is being played) show: FireKiBlastChar(0, ...) etc. (ScriptScan.ScriptedAttacks).
         private List<AnimationCheck.Need> _playerCutsceneNeeds = [];
         private List<PartySlot> _party = [];
         private List<DisplayRow> _rows = [];
@@ -451,7 +451,7 @@ namespace DBZKit
             string List(List<string> l) => string.Join("; ", l.Take(3)) + (l.Count > 3 ? $" (+{l.Count - 3})" : "");
             _partyWhen.Text = (joins.Count > 0 ? "Joins: " + List(joins) : (flags & 1) != 0 ? "" : "NO script adds this slot, so it never joins.")
                 + (leaves.Count > 0 ? "\nLeaves: " + List(leaves) : "")
-                + "\nOnly slots in the party can be switched to. Scripts add and remove them (Zenkai: SetCharacterInPartyFlag / ClearCharacterInPartyFlag).";
+                + "\nOnly slots in the party can be switched to. Scripts add and remove them (Zenkai: SetCharInParty / RemoveCharInParty).";
             _partyWhen.ForeColor = joins.Count == 0 && (flags & 1) == 0 ? Color.Firebrick : SystemColors.GrayText;
         }
 
