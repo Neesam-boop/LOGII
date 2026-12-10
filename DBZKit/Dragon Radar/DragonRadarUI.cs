@@ -24,6 +24,8 @@ namespace Dragon_Radar
         // nothing's selected, the selection isn't a trigger, or the payload doesn't
         // resolve to a real ROM pointer.
         private int? _selectedTriggerPayloadFileOffset;
+        private GroupBox? _actionsBox;
+        private ComboBox? _previewCommandCombo;
 
         public DragonRadarUI()
         {
@@ -36,7 +38,7 @@ namespace Dragon_Radar
                 foreach (var b in new[] { editScriptButton, editDialogueButton, deleteTriggerButton })
                     propHost.Controls.Remove(b);
 
-                var actionsBox = new GroupBox
+                _actionsBox = new GroupBox
                 {
                     Text = "Actions",
                     Dock = DockStyle.Top,
@@ -46,7 +48,7 @@ namespace Dragon_Radar
                 var actionsGrid = new TableLayoutPanel
                 {
                     ColumnCount = 2,
-                    RowCount = 3,
+                    RowCount = 4,
                     Dock = DockStyle.Top,
                     AutoSize = true,
                 };
@@ -55,6 +57,14 @@ namespace Dragon_Radar
 
                 _previewScriptButton = new Button { Text = "Preview Script", Height = 28, Enabled = false };
                 _previewScriptButton.Click += (_, _) => ToggleScriptPreview();
+
+                _previewCommandCombo = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Dock = DockStyle.Fill,
+                    Margin = new Padding(3),
+                    Enabled = false,
+                };
 
                 foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, _previewScriptButton, deleteTriggerButton })
                 {
@@ -68,12 +78,14 @@ namespace Dragon_Radar
                 actionsGrid.Controls.Add(editDialogueButton, 1, 0);
                 actionsGrid.Controls.Add(_setCheckFlagButton, 0, 1);
                 actionsGrid.Controls.Add(_previewScriptButton, 1, 1);
-                actionsGrid.Controls.Add(deleteTriggerButton, 0, 2);
+                actionsGrid.Controls.Add(_previewCommandCombo, 0, 2);
+                actionsGrid.SetColumnSpan(_previewCommandCombo, 2);
+                actionsGrid.Controls.Add(deleteTriggerButton, 0, 3);
                 actionsGrid.SetColumnSpan(deleteTriggerButton, 2);
 
-                actionsBox.Controls.Add(actionsGrid);
-                propHost.Controls.Add(actionsBox);
-                propHost.Controls.SetChildIndex(actionsBox, Math.Min(insertIdx, propHost.Controls.Count - 1));
+                _actionsBox.Controls.Add(actionsGrid);
+                propHost.Controls.Add(_actionsBox);
+                propHost.Controls.SetChildIndex(_actionsBox, Math.Min(insertIdx, propHost.Controls.Count - 1));
             }
 
             // Fixed-size window: a bit bigger than the designer default, no maximize/resize -- and the
@@ -2764,6 +2776,46 @@ namespace Dragon_Radar
         private sealed record PreviewPanStep(int X, int Y, int Speed) : PreviewStep;
         private sealed record PreviewPathSegment(int CharId, PointF From, PointF To, bool Fly);
 
+        private sealed class PreviewCommandItem
+        {
+            public string Label { get; }
+            public PreviewStep? Step { get; }
+            public List<PreviewStep>? AllSteps { get; }
+
+            public PreviewCommandItem(string label, PreviewStep? step, List<PreviewStep>? allSteps = null)
+            {
+                Label = label;
+                Step = step;
+                AllSteps = allSteps;
+            }
+
+            public override string ToString() => Label;
+        }
+
+        private List<PreviewStep> GetPreviewStepsForEntity(Entity entity)
+        {
+            if (entity.Kind is EntityKind.Character or EntityKind.Enemy)
+            {
+                var mapMoves = FindMapMovesForChar(entity.TypeId);
+                if (mapMoves.Count > 0)
+                    return mapMoves.Select(mr => (PreviewStep)mr.Step).ToList();
+            }
+            return ExtractPreviewSteps(entity);
+        }
+
+        private static string FormatPreviewStepLabel(int index, PreviewStep step) => step switch
+        {
+            PreviewMoveStep mv => mv.Instant
+                ? $"{index}. Set Pos (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
+                : mv.Fly
+                    ? $"{index}. Fly To (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})"
+                    : $"{index}. Walk To (Char {mv.CharId} -> {mv.TargetX}, {mv.TargetY})",
+            PreviewSpawnStep sp => $"{index}. Spawn (Char {sp.CharId} at {sp.X}, {sp.Y})",
+            PreviewWarpStep wp => $"{index}. Warp To (Zone {wp.Zone}, Area {wp.Area} @ {wp.X}, {wp.Y})",
+            PreviewPanStep pn => $"{index}. Pan Camera ({pn.X}, {pn.Y})",
+            _ => $"{index}. Command"
+        };
+
         private System.Windows.Forms.Timer? _previewTimer;
         private bool _previewRunning;
         private List<PreviewStep> _previewSteps = new();
@@ -3085,17 +3137,20 @@ namespace Dragon_Radar
             _previewCompletedPaths.Clear();
             _previewCharPos.Clear();
 
+            var allSteps = GetPreviewStepsForEntity(entity);
             List<PreviewStep> steps;
-            if (entity.Kind is EntityKind.Character or EntityKind.Enemy)
+            if (_previewCommandCombo?.SelectedItem is PreviewCommandItem selectedItem)
             {
-                var mapMoves = FindMapMovesForChar(entity.TypeId);
-                steps = mapMoves.Count > 0
-                    ? mapMoves.Select(mr => (PreviewStep)mr.Step).ToList()
-                    : ExtractPreviewSteps(entity);
+                if (selectedItem.AllSteps != null)
+                    steps = new List<PreviewStep>(selectedItem.AllSteps);
+                else if (selectedItem.Step != null)
+                    steps = new List<PreviewStep> { selectedItem.Step };
+                else
+                    steps = allSteps;
             }
             else
             {
-                steps = ExtractPreviewSteps(entity);
+                steps = allSteps;
             }
 
             if (steps.Count == 0)
@@ -6056,6 +6111,12 @@ namespace Dragon_Radar
 
             if (!hasSelection)
             {
+                if (_previewCommandCombo != null && !_previewRunning)
+                {
+                    _previewCommandCombo.Items.Clear();
+                    _previewCommandCombo.Enabled = false;
+                }
+                ReorderPropertiesTabPanels(isEnemy: false);
                 propertiesLabel.Text = "No selection.\r\n\r\nClick an entity on the map, or right-click for a menu when more than one overlaps.";
                 return;
             }
@@ -6367,9 +6428,50 @@ namespace Dragon_Radar
                 lines.Add($"Position write-back address: 0x{entity.PositionAddress:X}");
 
             propertiesLabel.Text = string.Join("\r\n", lines);
+            ReorderPropertiesTabPanels(isEnemy: entity.Kind == EntityKind.Enemy);
+
+            var previewSteps = GetPreviewStepsForEntity(entity);
+            if (_previewCommandCombo != null && !_previewRunning)
+            {
+                _previewCommandCombo.BeginUpdate();
+                _previewCommandCombo.Items.Clear();
+                for (int i = 0; i < previewSteps.Count; i++)
+                    _previewCommandCombo.Items.Add(new PreviewCommandItem(FormatPreviewStepLabel(i + 1, previewSteps[i]), previewSteps[i]));
+                if (previewSteps.Count > 1)
+                    _previewCommandCombo.Items.Add(new PreviewCommandItem($"All Commands ({previewSteps.Count})", null, previewSteps));
+                _previewCommandCombo.Enabled = _previewCommandCombo.Items.Count > 0;
+                if (_previewCommandCombo.Items.Count > 0)
+                    _previewCommandCombo.SelectedIndex = 0;
+                _previewCommandCombo.EndUpdate();
+            }
             if (_previewScriptButton != null && !_previewRunning)
-                _previewScriptButton.Enabled = editScriptButton.Enabled || editDialogueButton.Enabled
-                    || (entity.Kind is EntityKind.Character or EntityKind.Enemy && FindMapMovesForChar(entity.TypeId).Count > 0);
+                _previewScriptButton.Enabled = previewSteps.Count > 0 || editScriptButton.Enabled || editDialogueButton.Enabled;
+        }
+
+        private void ReorderPropertiesTabPanels(bool isEnemy)
+        {
+            if (propertiesTabPage.Controls.Count == 0) return;
+            propertiesTabPage.SuspendLayout();
+            int top = propertiesTabPage.Controls.Count - 1;
+            if (isEnemy)
+            {
+                if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(_actionsBox, top--);
+                if (_enemyBehaviourPanel != null && _enemyBehaviourPanel.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(_enemyBehaviourPanel, top--);
+                if (propertiesGroupBox.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(propertiesGroupBox, top--);
+                if (_enemyStatsPanel != null && _enemyStatsPanel.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(_enemyStatsPanel, top);
+            }
+            else
+            {
+                if (propertiesGroupBox.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(propertiesGroupBox, top--);
+                if (_actionsBox != null && _actionsBox.Parent == propertiesTabPage)
+                    propertiesTabPage.Controls.SetChildIndex(_actionsBox, top);
+            }
+            propertiesTabPage.ResumeLayout(true);
         }
 
         private void toolStrip_OpenROM_Click(object sender, EventArgs e)
