@@ -783,7 +783,9 @@ namespace DrGero.Rendering
                 graphicObjectsBytes.AddRange(tailTemplate);
             }
 
-            int newGraphicObjectsPtr = rom.AppendBytes(graphicObjectsBytes.ToArray());
+            byte[] graphicObjArr = graphicObjectsBytes.ToArray();
+            int newGraphicObjectsPtr = rom.AllocateFreeSpace(graphicObjArr.Length);
+            rom.WriteBytesAt(newGraphicObjectsPtr, graphicObjArr);
             // NOTE: the old array storage is intentionally left in place, not
             // zeroed -- see method doc. It becomes harmless dead bytes.
 
@@ -825,7 +827,10 @@ namespace DrGero.Rendering
                 record.AddRange(BitConverter.GetBytes(templateHandler));
                 record.AddRange(BitConverter.GetBytes(templateDialogSeq));
 
-                newItemAddresses.Add(rom.AppendBytes(record.ToArray()));
+                byte[] recArr = record.ToArray();
+                int recAt = rom.AllocateFreeSpace(recArr.Length);
+                rom.WriteBytesAt(recAt, recArr);
+                newItemAddresses.Add(recAt);
             }
 
             // --- Grow mapItems[] (pointer array) ---
@@ -844,7 +849,9 @@ namespace DrGero.Rendering
             foreach (int addr in newItemAddresses)
                 itemPtrArrayBytes.AddRange(BitConverter.GetBytes(0x08000000 | addr));
 
-            int newMapItemsPtr = rom.AppendBytes(itemPtrArrayBytes.ToArray());
+            byte[] itemPtrArr = itemPtrArrayBytes.ToArray();
+            int newMapItemsPtr = rom.AllocateFreeSpace(itemPtrArr.Length);
+            rom.WriteBytesAt(newMapItemsPtr, itemPtrArr);
             // NOTE: old mapItems[] storage intentionally left in place, not
             // zeroed -- see method doc.
 

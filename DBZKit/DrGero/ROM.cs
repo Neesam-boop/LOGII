@@ -240,10 +240,13 @@ namespace DrGero.IO
             if (_freeSpaceCursor < 0)
             {
                 _originalLength = mem.Length;
-                byte fill = mem[mem.Length - 1];
                 int i = mem.Length - 1;
-                while (i > 0 && mem[i] == fill) i--;
-                _freeSpaceCursor = (i + 1 + 3) & ~3;
+                while (i >= 0 && mem[i] == 0xFF) i--;
+                int runLen = mem.Length - 1 - i;
+                // Only treat trailing 0xFF as unused ROM padding when there is a real padding run (>= 16 bytes).
+                // Grown ROMs can end with 0x00000000 (e.g. DialogWriter end markers); scanning backward over
+                // arbitrary trailing bytes like 0x00 would reclaim and overwrite the last-written trigger/dialog data.
+                _freeSpaceCursor = runLen >= 16 ? ((i + 1 + 3) & ~3) : mem.Length;
             }
 
             if (_freeSpaceCursor + size <= _originalLength)

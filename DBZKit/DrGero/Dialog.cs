@@ -1,4 +1,4 @@
-using DrGero.IO;
+﻿using DrGero.IO;
 using DrGero.Rendering;
 
 namespace DrGero.Quests
@@ -389,8 +389,9 @@ namespace DrGero.Quests
                         CharacterId = slot.Line.CharacterId,
                         Text = slot.Line.Text.Replace("\r\n", "\n").Replace('\n', '\x0B'),
                         ScriptBytes = slot.Line.ScriptBytes,
+                        TargetSequenceAddress = slot.Line.TargetSequenceAddress,
                     };
-                    offset = WriteEntry(rom, line, next) & 0x00FFFFFF;
+                    offset = WriteEntry(rom, line, next) & 0x01FFFFFF;
                 }
                 else
                 {
@@ -462,7 +463,7 @@ namespace DrGero.Quests
                             entryBytes[1] = (byte)(nextIndex >> 8);
                             entryBytes[2] = 5; // mode 5
                             entryBytes[3] = 0;
-                            uint targetPtr = line.TargetSequenceAddress == 0 ? 0u : (uint)(0x08000000 | (line.TargetSequenceAddress & 0x00FFFFFF));
+                            uint targetPtr = line.TargetSequenceAddress == 0 ? 0u : (uint)(0x08000000 | (line.TargetSequenceAddress & 0x01FFFFFF));
                             BitConverter.GetBytes(targetPtr).CopyTo(entryBytes, 4);
 
                             int fileOffset = rom.AllocateFreeSpace(entryBytes.Length);
