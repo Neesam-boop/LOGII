@@ -2794,6 +2794,73 @@ namespace Dragon_Radar
 
         private sealed record CharMoveRef(string SourceLabel, PreviewMoveStep Step, Entity? SourceEntity);
 
+        private List<string> DescribeTriggerPayloadSummary(int addr, bool isDialog)
+        {
+            var summary = new List<string>();
+            if (_rom == null || addr <= 0 || addr >= _rom.Length) return summary;
+            try
+            {
+                if (isDialog)
+                {
+                    var table = DrGero.Quests.DialogBranches.Analyze(_rom, addr);
+                    int shown = 0;
+                    foreach (var br in table.Branches)
+                    {
+                        if (shown >= 8) break;
+                        if (table.Branches.Count > 1)
+                        {
+                            summary.Add($"Branch ({br.ConditionText}):");
+                            shown++;
+                        }
+                        foreach (var st in br.Steps)
+                        {
+                            if (shown >= 8) break;
+                            if (st.IsScript)
+                            {
+                                var parts = new List<string>();
+                                foreach (var fw in st.FlagWrites) parts.Add($"{(fw.IsSet ? "Set" : "Clear")}Flag({fw.FlagId})");
+                                foreach (var ft in st.FlagsTested) parts.Add($"IfFlag({ft})");
+                                summary.Add(parts.Count > 0 ? $"[{st.Slot}] Script: {string.Join(", ", parts)}" : $"[{st.Slot}] Script");
+                            }
+                            else if (st.Mode == 5)
+                            {
+                                summary.Add($"[{st.Slot}] Jump -> another table");
+                            }
+                            else
+                            {
+                                string txt = (st.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                                if (txt.Length > 48) txt = txt[..45] + "...";
+                                summary.Add($"[{st.Slot}] Speaker {st.CharacterId}: \"{txt}\"");
+                            }
+                            shown++;
+                        }
+                    }
+                    if (summary.Count == 0) summary.Add("(empty dialog table)");
+                }
+                else
+                {
+                    var steps = ExtractPreviewStepsFromAddress(addr, false);
+                    foreach (var st in steps.Take(6))
+                    {
+                        summary.Add(st switch
+                        {
+                            PreviewMoveStep mv => $"Script: {(mv.Fly ? "Fly" : mv.Instant ? "SetPos" : "Walk")}(#{mv.CharId} -> {mv.TargetX},{mv.TargetY})",
+                            PreviewWarpStep wp => $"Script: Warp(Z{wp.Zone} A{wp.Area} {wp.X},{wp.Y})",
+                            PreviewPanStep pn => $"Script: PanCamera({pn.X},{pn.Y})",
+                            PreviewSpawnStep sp => $"Script: Spawn(#{sp.CharId} @ {sp.X},{sp.Y})",
+                            _ => "Script step"
+                        });
+                    }
+                    if (summary.Count == 0) summary.Add("Plain Zenkai script");
+                }
+            }
+            catch
+            {
+                summary.Add("(unable to summarize)");
+            }
+            return summary;
+        }
+
         private void CollectDialogScripts(int addr, List<byte[]> scripts, HashSet<int> visited)
         {
             if (_rom == null || addr <= 0 || addr + 4 > _rom.Length || !visited.Add(addr)) return;
@@ -6029,7 +6096,7 @@ namespace Dragon_Radar
                     if (isWarp) editScriptButton.Text = "Edit Warp...";
                     editScriptButton.Enabled = _selectedTriggerPayloadFileOffset != null || isWarp || (IsSavePoint(entity) && mainList);
                     editDialogueButton.Enabled = _selectedTriggerPayloadFileOffset != null || savePoint;
-                    if (_setCheckFlagButton != null) { _setCheckFlagButton.Visible = mainList; _setCheckFlagButton.Enabled = mainList; }
+                    if (_setCheckFlagButton != null) { _setCheckFlagButton.Visible = true; _setCheckFlagButton.Enabled = mainList; }
                     if (savePoint)
                     {
                         lines.Add("");
@@ -6052,11 +6119,19 @@ namespace Dragon_Radar
                             foreach (var m in questMatches) lines.Add($"  {m}");
                         }
 
-                        if (record > 0 && (uint)BitConverter.ToInt32(_rom!.ReadBytesAt(record, 4)) != TriggerScriptHandler
-                            && DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom!, payload.Value.ScriptAddress))
+                        bool isDialogPayload = record > 0 && (uint)BitConverter.ToInt32(_rom!.ReadBytesAt(record, 4)) != TriggerScriptHandler
+                            && DrGero.Quests.DialogScanner.LooksLikeDialogSequence(_rom!, payload.Value.ScriptAddress);
+
+                        lines.Add("");
+                        lines.Add("Summary (Dialogue & Script):");
+                        var summaryLines = DescribeTriggerPayloadSummary(payload.Value.ScriptAddress, isDialogPayload);
+                        foreach (var sl in summaryLines)
+                            lines.Add($"  {sl}");
+
+                        if (isDialogPayload)
                         {
                             lines.Add("");
-                            lines.Add("This looks like a dialog sequence, not a single flat script -- \"Edit Script\" will let you replace it with a plain script (it can't edit dialog sequences yet).");
+                            lines.Add("This looks like a dialog sequence, not a single flat script -- \"Edit Script\" and \"Edit Dialogue\" both open the full Legacy step editor.");
                         }
                     }
                     break;
@@ -7215,8 +7290,11 @@ namespace Dragon_Radar
                     return;
             }
 
+            string condArg = (entity.Kind == EntityKind.Trigger && !condition && IsMainListTrigger(entity) && entity.SourceAddress > 0)
+                ? $" --cond-field=0x{entity.SourceAddress:X}"
+                : "";
             if (focus != null) title += focus == "quest" ? " -- Quest Dialogue" : " -- Idle Dialogue";
-            await LaunchLegacyForSelectedEntity($"--kind={kind} --field=0x{field:X} --title=\"{title.Replace('"', '\'')}\"" + (dialogue && kind == "enemy" ? " --dialogue" : "") + (focus != null ? $" --focus={focus}" : ""));
+            await LaunchLegacyForSelectedEntity($"--kind={kind} --field=0x{field:X} --title=\"{title.Replace('"', '\'')}\"" + condArg + (dialogue && kind == "enemy" ? " --dialogue" : "") + (focus != null ? $" --focus={focus}" : ""));
         }
 
         // Generalized 2026-09-19 (was LaunchLegacyForSelectedTrigger, Trigger-only) to also

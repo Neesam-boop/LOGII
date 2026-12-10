@@ -33,6 +33,9 @@ namespace Legacy
             string title = Arg("--title") ?? "Edit";
             int layoutOffset = 0;
             if (Arg("--layout") is { } lay && int.TryParse(lay.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? lay[2..] : lay, System.Globalization.NumberStyles.HexNumber, null, out int lo)) layoutOffset = lo;
+            int? condField = null;
+            if (Arg("--cond-field") is { } cf && int.TryParse(cf.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? cf[2..] : cf, System.Globalization.NumberStyles.HexNumber, null, out int cfo) && cfo > 0 && cfo + 4 <= rom.Length)
+                condField = cfo;
 
             static string MakeConditionEditable(string text)
             {
@@ -444,7 +447,39 @@ namespace Legacy
                 subForm.ShowDialog();
             }
 
-            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget));
+            (int Mode, int FlagId, string? CustomLabel, Func<int, int, string?> Save)? condConfig = null;
+            if (condField is { } cfAddr)
+            {
+                rom.PushPosition(cfAddr);
+                uint rawCond = (uint)rom.ReadInt();
+                rom.PopPosition();
+                int initMode = rawCond == 0 ? 0 : (rawCond >> 16) switch { 1 => 1, 2 => 2, 3 => 3, _ => 4 };
+                int initFlag = initMode is 1 or 2 or 3 ? (int)(rawCond & 0xFFFF) : 0;
+                string? customLbl = initMode == 4 ? $"Custom Script (0x{rawCond:X8})" : null;
+                condConfig = (initMode, initFlag, customLbl, (mode, flagId) =>
+                {
+                    try
+                    {
+                        if (mode == 4) return null; // preserve custom script condition
+                        uint newCond = mode switch
+                        {
+                            1 => 0x00010000u | (uint)(flagId & 0xFFFF),
+                            2 => 0x00020000u | (uint)(flagId & 0xFFFF),
+                            3 => 0x00030000u | (uint)(flagId & 0xFFFF),
+                            _ => 0u,
+                        };
+                        rom.PatchInt32(cfAddr, (int)newCond);
+                        File.WriteAllBytes(romPath, rom.ToArray());
+                        return null;
+                    }
+                    catch (Exception ex)
+                    {
+                        return $"Couldn't update check flag: {ex.Message}";
+                    }
+                });
+            }
+
+            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig));
         }
     }
 }

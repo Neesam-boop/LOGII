@@ -70,6 +70,9 @@ namespace Legacy
         private readonly TextBox _jumpTargetBox = new() { Width = 140, Font = new Font("Consolas", 10f) };
         private readonly Button _openJumpTargetBtn = new() { Text = "Open Target Table...", AutoSize = true, Height = 26 };
         private readonly Action<int, Action<int>>? _openJumpTarget;
+        private readonly Func<int, int, string?>? _saveCondition;
+        private readonly ComboBox _condMode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
+        private readonly NumericUpDown _condFlag = new() { Minimum = 0, Maximum = 65535, Width = 78 };
         private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) };
 
         // Live preview of the selected message: portrait, box position and width (see DialogPreview).
@@ -98,7 +101,8 @@ namespace Legacy
 
         public PayloadEditorForm(string title, List<Step> steps, bool rawScript, string? warning,
             Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null, int layoutOffset = 0,
-            Action<int, Action<int>>? openJumpTarget = null)
+            Action<int, Action<int>>? openJumpTarget = null,
+            (int Mode, int FlagId, string? CustomLabel, Func<int, int, string?> Save)? conditionConfig = null)
         {
             _romForPreview = romForPreview;
             _openJumpTarget = openJumpTarget;
@@ -313,6 +317,36 @@ namespace Legacy
             Controls.Add(right);
             Controls.Add(left);
             Controls.Add(bar);
+            if (conditionConfig is { } cc)
+            {
+                _saveCondition = cc.Save;
+                var condBar = new FlowLayoutPanel
+                {
+                    Dock = DockStyle.Top,
+                    Height = 36,
+                    Padding = new Padding(8, 5, 8, 4),
+                    BackColor = SystemColors.ControlLight,
+                    WrapContents = false,
+                };
+                _condMode.Items.AddRange(new object[]
+                {
+                    "Always (no condition)",
+                    "Flag Set (type 1)",
+                    "Flag Not Set (type 2)",
+                    "One-Shot Flag (type 3)",
+                });
+                if (!string.IsNullOrEmpty(cc.CustomLabel))
+                    _condMode.Items.Add(cc.CustomLabel);
+                _condMode.SelectedIndex = Math.Clamp(cc.Mode, 0, _condMode.Items.Count - 1);
+                _condFlag.Value = Math.Clamp(cc.FlagId, 0, 65535);
+                _condFlag.Enabled = _condMode.SelectedIndex is 1 or 2 or 3;
+                _condMode.SelectedIndexChanged += (_, _) => _condFlag.Enabled = _condMode.SelectedIndex is 1 or 2 or 3;
+                condBar.Controls.Add(new Label { Text = "Check Flag (Appears when):", AutoSize = true, Margin = new Padding(0, 5, 6, 0), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+                condBar.Controls.Add(_condMode);
+                condBar.Controls.Add(new Label { Text = "Flag ID:", AutoSize = true, Margin = new Padding(10, 5, 4, 0) });
+                condBar.Controls.Add(_condFlag);
+                Controls.Add(condBar);
+            }
             CancelButton = cancel;
 
             if (!string.IsNullOrEmpty(warning))
@@ -773,6 +807,9 @@ namespace Legacy
                     }
                 }
             }
+
+            if (error == null && _saveCondition != null)
+                error = _saveCondition(_condMode.SelectedIndex, (int)_condFlag.Value);
 
             if (error != null)
             {
