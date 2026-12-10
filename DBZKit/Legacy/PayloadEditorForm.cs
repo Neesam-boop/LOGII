@@ -266,6 +266,17 @@ namespace Legacy
 
             var right = new Panel { Dock = DockStyle.Fill };
             var visualTab = new TabPage("Visual Steps (No-Code)");
+            string tl = title.ToLowerInvariant();
+            _visualBuilder.ReturnKind = !rawScript
+                ? VisualScriptBuilder.ScriptReturnKind.DialogueStep
+                : tl.Contains("music script")
+                    ? VisualScriptBuilder.ScriptReturnKind.MusicId
+                    : tl.Contains("map name script")
+                        ? VisualScriptBuilder.ScriptReturnKind.MapNameId
+                        : tl.Contains("variation script")
+                            ? VisualScriptBuilder.ScriptReturnKind.VariationId
+                            : VisualScriptBuilder.ScriptReturnKind.GenericValue;
+            _visualBuilder.DescribeDialogueStep = FormatDialogueStepPreview;
             visualTab.Controls.Add(_visualBuilder);
             var codeTab = new TabPage("Zenkai Code");
             codeTab.Controls.Add(_script);
@@ -589,6 +600,22 @@ namespace Legacy
             _loading = false;
             RefreshListLabelsQuiet();
             UpdatePreview();
+        }
+
+        private string? FormatDialogueStepPreview(int stepIndex)
+        {
+            if (_rawScript || stepIndex < 0 || stepIndex >= _steps.Count) return null;
+            var st = _steps[stepIndex];
+            if (st.IsEnd) return "[End of conversation]";
+            if (st.RawEntry != null) return $"[Jump -> 0x{0x08000000 | st.JumpTarget:X8}]";
+            if (st.IsScript)
+            {
+                string first = st.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "(empty script)";
+                return $"[Script] {first}";
+            }
+            string speaker = DialogPreview.SpeakerLabel(_romForPreview, st.Character);
+            string text = string.IsNullOrWhiteSpace(st.Text) ? "(empty message)" : st.Text.Trim();
+            return $"{speaker}: {text}";
         }
 
         // Redraws the mock screen for the selected message. Portraits are decoded once per speaker id.

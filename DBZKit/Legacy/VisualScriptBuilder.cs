@@ -17,7 +17,18 @@ namespace Legacy
     {
         public event EventHandler? CodeChanged;
 
+        public enum ScriptReturnKind
+        {
+            DialogueStep,
+            MusicId,
+            MapNameId,
+            VariationId,
+            GenericValue,
+        }
+
         public bool HasUnparsedCode { get; private set; }
+        public ScriptReturnKind ReturnKind { get; set; } = ScriptReturnKind.DialogueStep;
+        public Func<int, string?>? DescribeDialogueStep { get; set; }
 
         private sealed record NamedId(int Id, string Name)
         {
@@ -394,6 +405,10 @@ namespace Legacy
         private string ItemName(int id) => _items.FirstOrDefault(i => i.Id == id)?.Name ?? $"Item #{id}";
         private string EnemyName(int id) => _enemies.FirstOrDefault(e => e.Id == id)?.Name ?? $"Enemy #{id}";
         private string ScouterName(int id) => _scouters.FirstOrDefault(s => s.Id == id)?.Name ?? $"Scouter #{id}";
+        private string? MapNamePreview(int id) =>
+            _rom != null && GameText.IsSupported(_rom) && id >= 0 && id < GameText.Count(_rom)
+                ? GameText.Read(_rom, id)
+                : null;
 
         private string Describe(VisualStep s) => s.Kind switch
         {
@@ -438,7 +453,18 @@ namespace Legacy
             StepKind.PlayerVisible => s.A != 0 ? "Show Player" : "Hide Player",
             StepKind.FadeScreen => (s.A switch { 1 => "Fade From White", 2 => "Fade To White", 3 => "White Fade Out", _ => "Fade Out" }) + $" (speed {s.B})",
             StepKind.Camera => s.Flag ? $"Pan Camera to ({s.A}, {s.B}) speed {s.C}" : $"Center Camera on {CharName(s.A)}",
-            StepKind.GoToStep => $"Go to Dialogue Step {s.A}",
+            StepKind.GoToStep => ReturnKind switch
+            {
+                ScriptReturnKind.MusicId => $"Return Music Track #{s.A}",
+                ScriptReturnKind.MapNameId => MapNamePreview(s.A) is { Length: > 0 } mn
+                    ? $"Return Map Name #{s.A}: \"{mn}\""
+                    : $"Return Map Name #{s.A}",
+                ScriptReturnKind.VariationId => $"Return Map Variation #{s.A}",
+                ScriptReturnKind.GenericValue => $"Return Value {s.A}",
+                _ => DescribeDialogueStep?.Invoke(s.A) is { Length: > 0 } ds
+                    ? $"Go to Dialogue Step {s.A}: {ds.Replace("\r\n", " ").Replace("\n", " ")}"
+                    : $"Go to Dialogue Step {s.A}",
+            },
             StepKind.IfStart => s.B switch
             {
                 0 => $"If Story Flag {s.A} is SET {{",
@@ -1456,7 +1482,68 @@ namespace Legacy
                     break;
 
                 case StepKind.GoToStep:
-                    AddRow("Dialogue Step #:", Num(s.A, 0, 255, v => s.A = v));
+                    switch (ReturnKind)
+                    {
+                        case ScriptReturnKind.MusicId:
+                        {
+                            var playBtn = new Button { Text = "Play Music", AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+                            var stopBtn = new Button { Text = "Stop", AutoSize = true, Margin = new Padding(4, 0, 0, 0) };
+                            playBtn.Click += (_, _) => PlayMusicTrack(s.A);
+                            stopBtn.Click += (_, _) => StopAudio();
+                            AddRow("Music Track #:", Num(s.A, 0, Math.Max(255, AudioTables.MusicCount - 1), v => s.A = v), playBtn, stopBtn);
+                            AddRow("Meaning:", new Label
+                            {
+                                Text = "In a Music Script, 'return N;' selects which BGM track plays on this map.",
+                                AutoSize = true,
+                                ForeColor = Color.DimGray,
+                                Margin = new Padding(0, 4, 0, 0),
+                            });
+                            break;
+                        }
+                        case ScriptReturnKind.MapNameId:
+                        {
+                            var nameBox = new TextBox
+                            {
+                                Width = 340,
+                                ReadOnly = true,
+                                Text = MapNamePreview(s.A) ?? "(no text)",
+                            };
+                            var num = Num(s.A, 0, 65535, v =>
+                            {
+                                s.A = v;
+                                nameBox.Text = MapNamePreview(v) ?? "(no text)";
+                            });
+                            AddRow("Map Name ID:", num);
+                            AddRow("Map Name Text:", nameBox);
+                            break;
+                        }
+                        case ScriptReturnKind.VariationId:
+                            AddRow("Map Variation #:", Num(s.A, 0, 255, v => s.A = v));
+                            break;
+                        case ScriptReturnKind.GenericValue:
+                            AddRow("Return Value:", Num(s.A, 0, 65535, v => s.A = v));
+                            break;
+                        default:
+                        {
+                            var previewBox = new TextBox
+                            {
+                                Width = 380,
+                                Height = 72,
+                                Multiline = true,
+                                ReadOnly = true,
+                                ScrollBars = ScrollBars.Vertical,
+                                Text = DescribeDialogueStep?.Invoke(s.A) ?? "(step not found in this table)",
+                            };
+                            var num = Num(s.A, 0, 511, v =>
+                            {
+                                s.A = v;
+                                previewBox.Text = DescribeDialogueStep?.Invoke(v) ?? "(step not found in this table)";
+                            });
+                            AddRow("Dialogue Step #:", num);
+                            AddRow("Step Content:", previewBox);
+                            break;
+                        }
+                    }
                     break;
 
                 case StepKind.IfStart:
