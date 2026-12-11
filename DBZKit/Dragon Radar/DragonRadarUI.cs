@@ -8004,6 +8004,7 @@ namespace Dragon_Radar
                 && int.TryParse(cf.Replace("0x", "", StringComparison.OrdinalIgnoreCase), System.Globalization.NumberStyles.HexNumber, null, out condFieldVal)
                 && condFieldVal > 0 ? condFieldVal : null;
             bool forceDialogue = System.Text.RegularExpressions.Regex.IsMatch(microArgs, @"(?:^|\s)--dialogue(?:\s|$)");
+            string? focus = ParseArg(microArgs, "--focus");
 
             var form = Legacy.MicroEditor.CreateEditorForm(
                 _rom,
@@ -8013,6 +8014,7 @@ namespace Dragon_Radar
                 _currentMapOffset,
                 condField,
                 forceDialogue,
+                focus,
                 onCommitted: () =>
                 {
                     _dirty = true;

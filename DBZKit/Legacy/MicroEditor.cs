@@ -38,12 +38,13 @@ namespace Legacy
                 condField = cfo;
 
 
-            var form = CreateEditorForm(rom, kind, field, title, layoutOffset, condField, args.Contains("--dialogue"), () => File.WriteAllBytes(romPath, rom.ToArray()));
+
+            var form = CreateEditorForm(rom, kind, field, title, layoutOffset, condField, args.Contains("--dialogue"), Arg("--focus"), () => File.WriteAllBytes(romPath, rom.ToArray()));
             if (form != null)
                 Application.Run(form);
         }
 
-        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, Action? onCommitted = null)
+        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, string? focus = null, Action? onCommitted = null)
         {
 
             static string MakeConditionEditable(string text)
@@ -314,9 +315,9 @@ namespace Legacy
 
                     // --focus=quest|idle (Dragon Radar's Quest / Idle Dialogue): mark that kind's steps; the editor
                     // opens on the first of them and greys out the rest. One step per slot, so slot = step index.
-                    if (Arg("--focus") is "quest" or "idle")
+                    if (focus is "quest" or "idle")
                     {
-                        bool wantIdle = Arg("--focus") == "idle";
+                        bool wantIdle = focus == "idle";
                         foreach (var branch in DialogBranches.Analyze(rom, address).Branches.Where(b => b.IsIdle == wantIdle))
                             foreach (var s in branch.Steps.Where(s => s.SequenceAddress == address && s.Slot < steps.Count))
                                 steps[s.Slot].Highlighted = true;
