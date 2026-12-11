@@ -70,10 +70,22 @@ namespace Dragon_Radar
                 foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, _previewScriptButton, deleteTriggerButton })
                 {
                     b.Dock = DockStyle.Fill;
-                    b.Height = 28;
+                    b.Height = 30;
                     b.Margin = new Padding(3);
+                    b.FlatStyle = FlatStyle.Flat;
+                    b.BackColor = Color.White;
+                    b.FlatAppearance.BorderColor = Color.FromArgb(205, 210, 218);
+                    b.FlatAppearance.MouseOverBackColor = Color.FromArgb(236, 242, 252);
+                    b.Cursor = Cursors.Hand;
                 }
-                deleteTriggerButton.ForeColor = Color.DarkRed;
+                deleteTriggerButton.ForeColor = Color.Firebrick;
+                deleteTriggerButton.FlatAppearance.BorderColor = Color.FromArgb(230, 185, 185);
+                deleteTriggerButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(255, 238, 238);
+                propertiesTabPage.Padding = new Padding(6);
+                propertiesTabPage.BackColor = Color.FromArgb(246, 248, 251);
+                propertiesGroupBox.BackColor = Color.White;
+                propertiesLabel.Font = new Font("Segoe UI", 9f);
+                _actionsBox.BackColor = Color.White;
 
                 actionsGrid.Controls.Add(editScriptButton, 0, 0);
                 actionsGrid.Controls.Add(editDialogueButton, 1, 0);
@@ -91,11 +103,14 @@ namespace Dragon_Radar
 
             // Fixed-size window: a bit bigger than the designer default, no maximize/resize -- and the
             // toolbar is locked in place (no drag grip).
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1700, 960);
+            var workArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1440, 900);
+            ClientSize = new Size(Math.Min(1600, Math.Max(1100, workArea.Width - 40)), Math.Min(940, Math.Max(720, workArea.Height - 40)));
             viewportToolStrip.GripStyle = ToolStripGripStyle.Hidden;
+            viewportToolStrip.CanOverflow = true;
+            viewportToolStrip.LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow;
 
             mapPictureBox.Paint += mapPictureBox_Paint;
             // The mouse handlers work in map pixels; the picture is drawn at _zoom, so convert on the way in.
@@ -1739,7 +1754,10 @@ namespace Dragon_Radar
             _entityBrowserList = new ListBox
             {
                 Dock = DockStyle.Fill,
-                IntegralHeight = false
+                IntegralHeight = false,
+                HorizontalScrollbar = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Segoe UI", 8.75f),
             };
             _entityBrowserList.SelectedIndexChanged += (_, _) =>
             {
@@ -1763,7 +1781,8 @@ namespace Dragon_Radar
                 Text = "Map Entities (Select to Jump)",
                 Dock = DockStyle.Top,
                 Height = 220,
-                Padding = new Padding(4)
+                Padding = new Padding(6, 4, 6, 6),
+                BackColor = Color.White,
             };
             _entityBrowserGroup.Controls.Add(_entityBrowserList);
             _entityBrowserGroup.Controls.Add(_entityFilterCombo);
@@ -1804,6 +1823,10 @@ namespace Dragon_Radar
                 int selIdx = items.FindIndex(x => x.Index == _selectedIndex);
                 if (selIdx >= 0) _entityBrowserList.SelectedIndex = selIdx;
                 _entityBrowserList.EndUpdate();
+                int maxW = 0;
+                foreach (var it in items)
+                    maxW = Math.Max(maxW, TextRenderer.MeasureText(it.Text, _entityBrowserList.Font).Width);
+                _entityBrowserList.HorizontalExtent = maxW + 16;
                 _entityBrowserGroup.Text = $"Map Entities ({items.Count})";
             }
             finally
