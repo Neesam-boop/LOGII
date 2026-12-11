@@ -2899,6 +2899,9 @@ namespace Dragon_Radar
             var tiledBtn = new ToolStripDropDownButton("Tiled") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Export or import this map with Tiled (.tmx + .png + tileset)" };
             tiledBtn.DropDownItems.Add("Export Map to Tiled (.tmx + .png)...", null, (_, _) => ExportCurrentMapToTiled());
             tiledBtn.DropDownItems.Add("Import Map from Tiled (.tmx)...", null, (_, _) => ImportCurrentMapFromTiled());
+            tiledBtn.DropDownItems.Add(new ToolStripSeparator());
+            tiledBtn.DropDownItems.Add("Export Current Map BG0-BG3 PNGs...", null, (_, _) => ExportCurrentMapBgLayers());
+            tiledBtn.DropDownItems.Add("Export All Areas (BG0-BG3 PNGs)...", null, (_, _) => ExportAllAreasBgLayers());
             viewportToolStrip.Items.Insert(addTrigIdx + 15, new ToolStripSeparator());
             viewportToolStrip.Items.Insert(addTrigIdx + 16, legacyBtn);
             viewportToolStrip.Items.Insert(addTrigIdx + 17, tiledBtn);
@@ -9524,6 +9527,91 @@ namespace Dragon_Radar
             catch (Exception ex)
             {
                 MessageBox.Show("Failed to import Tiled map:\n" + ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ExportCurrentMapBgLayers()
+        {
+            if (_rom == null || _game == null || _currentEntry == null || _currentMapBitmap == null)
+            {
+                MessageBox.Show("Open a ROM and select a map first.", "Export BG Layers");
+                return;
+            }
+
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = "Select a folder to save Map.png and BG0.png - BG3.png",
+                UseDescriptionForTitle = true,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                string rawName = string.IsNullOrWhiteSpace(_currentEntry.Name) ? "Map" : _currentEntry.Name;
+                foreach (char c in Path.GetInvalidFileNameChars())
+                    rawName = rawName.Replace(c, '_');
+                rawName = rawName.Replace(' ', '_');
+                string prefix = $"Z{_currentEntry.Zone}_A{_currentEntry.Area}_v{_currentEntry.Variation}_{rawName}_";
+
+                int count = TiledMapIO.ExportBgLayersAsPngs(dlg.SelectedPath, prefix, _rom, _game.Config, _currentMapOffset, _currentMapBitmap);
+                statusLabel.Text = $"Exported {count} PNG(s) (Map + BG0-BG3) to {dlg.SelectedPath}.";
+                MessageBox.Show($"Exported {count} PNG files (Map + BG0-BG3) to:\n{dlg.SelectedPath}", "Export BG Layers Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to export BG layers:\n" + ex.Message, "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ExportAllAreasBgLayers()
+        {
+            if (_rom == null || _game == null)
+            {
+                MessageBox.Show("Open a ROM first.", "Export All Areas");
+                return;
+            }
+
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = "Select root output folder for all areas (each area gets a subfolder with Map.png & BG0-BG3.png)",
+                UseDescriptionForTitle = true,
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            var prevCursor = Cursor;
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                var res = TiledMapIO.ExportAllAreasBgLayers(
+                    dlg.SelectedPath,
+                    _rom,
+                    _game.Config,
+                    _game.MapEntries,
+                    MapLayouts,
+                    (cur, total, label) =>
+                    {
+                        statusLabel.Text = $"Exporting {cur}/{total}: {label}...";
+                        Application.DoEvents();
+                    });
+
+                RerenderMapView();
+                statusLabel.Text = $"Batch export complete: {res.ExportedMaps} map(s), {res.TotalPngs} PNG(s).";
+                string errText = res.Errors.Count > 0
+                    ? $"\n\nSkipped/Errors ({res.Errors.Count}):\n- " + string.Join("\n- ", res.Errors.Take(10)) + (res.Errors.Count > 10 ? "\n- ..." : "")
+                    : "";
+                MessageBox.Show(
+                    $"Exported {res.ExportedMaps} map(s) ({res.TotalPngs} PNG files) to:\n{dlg.SelectedPath}{errText}",
+                    "Batch Export Complete",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Batch export failed:\n" + ex.Message, "Batch Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor = prevCursor;
             }
         }
 

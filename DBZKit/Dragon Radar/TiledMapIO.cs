@@ -22,6 +22,7 @@ namespace Dragon_Radar
 
         public sealed record ExportResult(string TmxPath, string MapPngPath, string TilesetPngPath, int LayerCount, int TileWidth, int TileHeight);
         public sealed record ImportResult(int UpdatedLayers, int UpdatedTiles, int CollisionCellsUpdated, List<string> Notes);
+        public sealed record BatchExportResult(int ExportedMaps, int TotalPngs, List<string> Errors);
 
         public static ExportResult ExportToTiled(
             string tmxPath,
@@ -360,6 +361,135 @@ namespace Dragon_Radar
             }
 
             return new ImportResult(updatedLayers, updatedTiles, collisionUpdated, notes);
+        }
+
+        public static int ExportBgLayersAsPngs(
+            string folderPath,
+            string filePrefix,
+            ROM rom,
+            Game game,
+            int mapOffset,
+            Bitmap compositeBitmap)
+        {
+            Directory.CreateDirectory(folderPath);
+            int saved = 0;
+
+            string mapPath = Path.Combine(folderPath, filePrefix + "Map.png");
+            compositeBitmap.Save(mapPath, ImageFormat.Png);
+            saved++;
+
+            var tilesets = MapRenderer.DrawTileset(rom, game, mapOffset);
+            try
+            {
+                int w = Math.Max(1, compositeBitmap.Width);
+                int h = Math.Max(1, compositeBitmap.Height);
+                var used = new HashSet<Range>();
+
+                for (int layer = 0; layer < 4; layer++)
+                {
+                    rom.PushPosition(mapOffset + 0x14 + (layer * 4));
+                    int layerPtr = rom.ReadPointer();
+                    rom.PopPosition();
+
+                    var (layerBmp, _, _) = MapRenderer.DrawLayer(rom, game, layerPtr, tilesets, used);
+                    try
+                    {
+                        using var aligned = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                        using (var g = Graphics.FromImage(aligned))
+                        {
+                            g.Clear(Color.Transparent);
+                            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                            g.PixelOffsetMode = PixelOffsetMode.Half;
+                            g.DrawImage(layerBmp, 0, 0, layerBmp.Width, layerBmp.Height);
+                        }
+                        string layerPath = Path.Combine(folderPath, $"{filePrefix}BG{layer}.png");
+                        aligned.Save(layerPath, ImageFormat.Png);
+                        saved++;
+                    }
+                    finally
+                    {
+                        layerBmp.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var bmp in tilesets.Values)
+                    bmp.Dispose();
+            }
+
+            return saved;
+        }
+
+        public static BatchExportResult ExportAllAreasBgLayers(
+            string outputRootDir,
+            ROM rom,
+            Game game,
+            IReadOnlyList<MapEntry> mapEntries,
+            Func<MapEntry, List<int>> getMapLayouts,
+            Action<int, int, string>? onProgress = null)
+        {
+            Directory.CreateDirectory(outputRootDir);
+            var targets = new List<(MapEntry Entry, int VarNum, int MapOffset)>();
+            var seenOffsets = new HashSet<int>();
+
+            foreach (var entry in mapEntries)
+            {
+                if (entry.Zone == 0xFF && entry.Area == 0xFF) continue;
+                var layouts = getMapLayouts(entry);
+                if (layouts.Count == 0 && entry.VariationOffset > 0)
+                    layouts.Add(entry.VariationOffset);
+
+                for (int v = 0; v < layouts.Count; v++)
+                {
+                    int off = layouts[v];
+                    if (off > 0 && seenOffsets.Add(off))
+                        targets.Add((entry, v + 1, off));
+                }
+            }
+
+            int exportedMaps = 0;
+            int totalPngs = 0;
+            var errors = new List<string>();
+            var options = new MapRenderOptions();
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var (entry, varNum, mapOffset) = targets[i];
+                string rawName = string.IsNullOrWhiteSpace(entry.Name) ? "Map" : entry.Name;
+                foreach (char c in Path.GetInvalidFileNameChars())
+                    rawName = rawName.Replace(c, '_');
+                rawName = rawName.Replace(' ', '_');
+
+                string folderName = $"Z{entry.Zone}_A{entry.Area}_v{varNum}_{rawName}";
+                onProgress?.Invoke(i + 1, targets.Count, folderName);
+
+                try
+                {
+                    var (composite, tilesets, _, _, _) = MapRenderer.RenderMap(rom, game, mapOffset, options);
+                    try
+                    {
+                        string subDir = Path.Combine(outputRootDir, folderName);
+                        totalPngs += ExportBgLayersAsPngs(subDir, "", rom, game, mapOffset, composite);
+                        exportedMaps++;
+                    }
+                    finally
+                    {
+                        composite.Dispose();
+                        foreach (var b in tilesets.Values) b.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{folderName}: {ex.Message}");
+                }
+                finally
+                {
+                    MapRenderer.ResetCache(game);
+                }
+            }
+
+            return new BatchExportResult(exportedMaps, totalPngs, errors);
         }
 
         private static int? ResolveBgLayerIndex(XElement layerEl, string name)
