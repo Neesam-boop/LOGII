@@ -250,7 +250,7 @@ namespace Legacy.Zenkai
                             // each (0x04-0x10 case blocks there do exactly this pop-2/push-1
                             // math already) -- this just mirrors that here instead of
                             // discarding whatever's pending as a fake "orphan".
-                            long imm = insn.Args.Count > 0 ? insn.Args[0] : 0;
+                            long imm = insn.PushedValues.Count > 0 ? insn.PushedValues[0] : 0;
                             var (arity, symbol, produces) = insn.StepOpcode switch
                             {
                                 0x04 => (2, "AND", true),
