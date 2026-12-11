@@ -2631,6 +2631,7 @@ namespace Dragon_Radar
             if (_visualScriptContentHost == null) return;
             _loadedVisualScriptKey = null;
             _activeVisualMicroArgs = null;
+            if (_visualScriptEditMenuBtn != null) _visualScriptEditMenuBtn.Visible = true;
             if (_visualScriptTitleLabel != null) _visualScriptTitleLabel.Text = "Visual Script";
             while (_visualScriptContentHost.Controls.Count > 0)
                 _visualScriptContentHost.Controls[0].Dispose();
@@ -2780,7 +2781,8 @@ namespace Dragon_Radar
                             _visualScriptCommitting = false;
                         }
                     },
-                    visualSequenceOnly: true);
+                    visualSequenceOnly: true,
+                    onScriptEditSelect: OpenVisualScriptMenuChoice);
 
                 if (form == null)
                 {
@@ -2799,6 +2801,8 @@ namespace Dragon_Radar
                 _visualScriptContentHost.Controls.Add(form);
                 form.Show();
                 _loadedVisualScriptKey = key;
+                if (_visualScriptEditMenuBtn != null)
+                    _visualScriptEditMenuBtn.Visible = false;
                 if (_visualScriptTitleLabel != null) _visualScriptTitleLabel.Text = title;
                 string condArg = condField is > 0 ? $" --cond-field=0x{condField.Value:X}" : "";
                 string dlgArg = forceDialogue && kind == "enemy" ? " --dialogue" : "";

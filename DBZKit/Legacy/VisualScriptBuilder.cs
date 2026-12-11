@@ -211,6 +211,8 @@ namespace Legacy
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
         private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 126, Padding = new Padding(4), BorderStyle = BorderStyle.FixedSingle };
         private ComboBox? _cmdCombo;
+        private Button? _scriptEditBtn;
+        private Action<string>? _onScriptEditSelect;
         private List<(string Label, Func<VisualStep> Factory)>? _cmdFactories;
         private bool _unifiedMode;
         private byte[]? _romBytesCache;
@@ -304,8 +306,32 @@ namespace Legacy
             downBtn.Click += (_, _) => MoveStep(1);
             delBtn.Click += (_, _) => RemoveStep();
 
-            var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 29, WrapContents = false, Padding = new Padding(2, 1, 2, 1) };
-            topBar.Controls.AddRange(new Control[] { cmdCombo, addBtn, upBtn, downBtn, delBtn });
+            var scriptEditMenu = new ContextMenuStrip();
+            scriptEditMenu.Items.Add("Check Flag Script", null, (_, _) => _onScriptEditSelect?.Invoke("checkflag"));
+            scriptEditMenu.Items.Add("Entry Map Script", null, (_, _) => _onScriptEditSelect?.Invoke("enter"));
+            scriptEditMenu.Items.Add("Leaving Map Script", null, (_, _) => _onScriptEditSelect?.Invoke("leave"));
+            scriptEditMenu.Items.Add("Variation Script", null, (_, _) => _onScriptEditSelect?.Invoke("variation"));
+
+            var scriptEditBtn = new Button
+            {
+                Text = "Script Edit ▾",
+                Width = 84,
+                Height = 23,
+                Margin = new Padding(4, 2, 0, 2),
+                Visible = false,
+            };
+            scriptEditBtn.Click += (_, _) => scriptEditMenu.Show(scriptEditBtn, new Point(0, scriptEditBtn.Height));
+            _scriptEditBtn = scriptEditBtn;
+
+            var topBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                Padding = new Padding(2, 1, 2, 1),
+            };
+            topBar.Controls.AddRange(new Control[] { cmdCombo, addBtn, upBtn, downBtn, delBtn, scriptEditBtn });
 
             _list.SelectedIndexChanged += (_, _) => { if (!_updatingUi) BuildStepEditor(); };
 
@@ -315,6 +341,15 @@ namespace Legacy
             Controls.Add(topBar);
             Controls.Add(edSplit);
             Controls.Add(_editorHost);
+        }
+
+        public void ConfigureScriptEditMenu(Action<string>? onSelectScript)
+        {
+            _onScriptEditSelect = onSelectScript;
+            if (_scriptEditBtn != null)
+                _scriptEditBtn.Visible = onSelectScript != null;
+            if (_cmdCombo != null)
+                _cmdCombo.Width = onSelectScript != null ? 112 : 136;
         }
 
         private static DrGero.Config.Game AlfeGame() => new()

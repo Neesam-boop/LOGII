@@ -826,6 +826,11 @@ namespace Legacy
             _flowViewBtn.ForeColor = _flowViewActive ? Color.White : SystemColors.ControlText;
         }
 
+        internal void SetScriptEditHandler(Action<string>? onScriptEditSelect)
+        {
+            _unifiedBuilder.ConfigureScriptEditMenu(onScriptEditSelect);
+        }
+
         private void SetFlowView(bool active)
         {
             if (_rawScript || _flowViewActive == active) return;
