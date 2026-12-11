@@ -193,7 +193,7 @@ namespace Legacy
         private readonly List<NamedId> _scouters = new();
         private readonly List<VisualStep> _steps = new();
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 145, Padding = new Padding(4), BorderStyle = BorderStyle.FixedSingle };
+        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 126, Padding = new Padding(4), BorderStyle = BorderStyle.FixedSingle };
         private readonly Label _banner = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4), ForeColor = Color.DarkGoldenrod, Visible = false };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 160 };
         private readonly List<Bitmap> _animFrames = new();

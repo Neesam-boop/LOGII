@@ -78,9 +78,9 @@ namespace Legacy
         // Live preview of the selected message: portrait, box position and width (see DialogPreview).
         private readonly ComboBox _position = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
         private readonly CheckBox _center = new() { Text = "Centre text (^)", AutoSize = true };
-        private readonly Label _speakerInfo = new() { Dock = DockStyle.Top, Height = 24, Padding = new Padding(4, 2, 4, 0), ForeColor = Color.DimGray, AutoEllipsis = true };
-        private readonly DialogPreviewControl _preview = new(scale: 1);
-        private readonly Panel _previewHolder = new() { Dock = DockStyle.Bottom, Height = 174, Visible = false };
+        private readonly Label _speakerInfo = new() { Dock = DockStyle.Fill, Padding = new Padding(6, 2, 4, 2), ForeColor = Color.DimGray, AutoEllipsis = false };
+        private readonly PictureBox _msgIconBox = new() { Size = new Size(44, 44), SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(24, 32, 48), Location = new Point(6, 4) };
+        private readonly Panel _previewHolder = new() { Dock = DockStyle.Top, Height = 54, Visible = false, BackColor = Color.FromArgb(244, 247, 252) };
         private readonly byte[]? _romForPreview;
         private readonly int _layoutOffset;
         private readonly Button _unlockScriptBtn = new() { Text = "Unlock Editing", AutoSize = true, Dock = DockStyle.Left, Visible = false };
@@ -223,13 +223,10 @@ namespace Legacy
                 _jumpTo.Location = new Point(558, 5);
             }
 
-            _preview.Anchor = AnchorStyles.Top;
-            _preview.Location = new Point(8, 4);
-            var previewInner = new Panel { Dock = DockStyle.Fill };
-            previewInner.Controls.Add(_preview);
-            _previewHolder.Controls.Add(previewInner);
+            var iconWrap = new Panel { Dock = DockStyle.Left, Width = 56 };
+            iconWrap.Controls.Add(_msgIconBox);
             _previewHolder.Controls.Add(_speakerInfo);
-            previewInner.Resize += (_, _) => _preview.Left = Math.Max(4, (previewInner.Width - _preview.Width) / 2);
+            _previewHolder.Controls.Add(iconWrap);
 
             var argTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 26, WrapContents = false, Margin = new Padding(0) };
             var argLbl = new Label { Text = "Arg Script (%s/%d):", AutoSize = true, Margin = new Padding(0, 5, 6, 0) };
@@ -1045,13 +1042,13 @@ namespace Legacy
             }
 
             // Visual Sequence Mode: embed full interactive VisualScriptBuilder + optional Code view directly in the vertical flow
-            var vsWrapper = new Panel { Dock = DockStyle.Top, Height = 326, Padding = new Padding(0, 0, 0, 6) };
+            var vsWrapper = new Panel { Dock = DockStyle.Top, Height = 280, Padding = new Padding(0, 0, 0, 6) };
             var vsCard = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
             var vsHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(220, 234, 252), Padding = new Padding(6, 3, 4, 3) };
             var vsTitle = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = $"Step #{stepIndex} · Script Commands",
+                Text = $"Script – Step {stepIndex}",
                 TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(24, 68, 124),
@@ -1178,43 +1175,65 @@ namespace Legacy
             return wrapper;
         }
 
+        private string DescribePrecedingScriptContext(int messageIndex)
+        {
+            for (int k = messageIndex - 1; k >= 0; k--)
+            {
+                var prev = _steps[k];
+                if (prev.IsEnd || prev.RawEntry != null) break;
+                if (!prev.IsScript) continue;
+                var parts = new List<string>();
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prev.Text, @"\bPlayAudio\s*\(\s*(\d+)\s*\)"))
+                    parts.Add($"Audio SFX #{m.Groups[1].Value}");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prev.Text, @"\bPlaySfxChar\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)"))
+                    parts.Add($"Char {m.Groups[1].Value} SFX #{m.Groups[2].Value}");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prev.Text, @"\bPlayAnimation\s*\(\s*(\d+)\s*,\s*(\d+)"))
+                    parts.Add($"Play Anim (Char {m.Groups[1].Value}, Pose {m.Groups[2].Value})");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(prev.Text, @"\bSetActiveNpc\s*\(\s*(\d+)\s*\)"))
+                    parts.Add($"Active Char #{m.Groups[1].Value}");
+                if (parts.Count > 0) return string.Join("  ·  ", parts.Take(3));
+                break;
+            }
+            return "";
+        }
+
         private Control BuildInlineMessageCard(int stepIndex, Step st, bool indented)
         {
-            int leftIndent = indented ? (_visualSequenceOnly ? 16 : 26) : 0;
-            int cardHeight = _visualSequenceOnly ? 316 : 204;
-            var wrapper = new Panel { Dock = DockStyle.Top, Height = cardHeight, Padding = new Padding(leftIndent, 0, 0, 8) };
+            int leftIndent = indented ? (_visualSequenceOnly ? 14 : 26) : 0;
+            int cardHeight = _visualSequenceOnly ? 164 : 158;
+            var wrapper = new Panel { Dock = DockStyle.Top, Height = cardHeight, Padding = new Padding(leftIndent, 0, 0, 6) };
             if (indented)
             {
-                int lineX = _visualSequenceOnly ? 7 : 12;
+                int lineX = _visualSequenceOnly ? 6 : 12;
                 wrapper.Paint += (_, e) =>
                 {
                     using var pen = new Pen(Color.FromArgb(165, 190, 222), 2);
-                    e.Graphics.DrawLine(pen, lineX, 0, lineX, wrapper.Height - 8);
-                    e.Graphics.DrawLine(pen, lineX, 18, leftIndent - 2, 18);
+                    e.Graphics.DrawLine(pen, lineX, 0, lineX, wrapper.Height - 6);
+                    e.Graphics.DrawLine(pen, lineX, 14, leftIndent - 2, 14);
                 };
             }
 
             var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White };
-            var header = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(241, 246, 253), Padding = new Padding(6, 3, 4, 3) };
+            var header = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = Color.FromArgb(238, 245, 242), Padding = new Padding(6, 2, 4, 2) };
 
-            string thenTxt = st.Next != null && _steps.Contains(st.Next) ? $"  (then step {_steps.IndexOf(st.Next)})" : "";
+            string thenTxt = st.Next != null && _steps.Contains(st.Next) ? $"  (→ Step {_steps.IndexOf(st.Next)})" : "";
             var title = new Label
             {
                 AutoSize = false,
-                Width = _visualSequenceOnly ? 165 : 175,
+                Width = _visualSequenceOnly ? 175 : 190,
                 Dock = DockStyle.Left,
-                Text = $"Step #{stepIndex} · Message{thenTxt}",
+                Text = $"Message – Step {stepIndex}{thenTxt}",
                 TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(30, 96, 68),
+                ForeColor = Color.FromArgb(26, 92, 64),
             };
 
             var speakerCombo = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = _visualSequenceOnly ? 200 : 205,
+                Width = _visualSequenceOnly ? 185 : 210,
                 Dock = _visualSequenceOnly ? DockStyle.Top : DockStyle.Left,
-                Margin = new Padding(4, 1, 4, 1),
+                Margin = new Padding(2, 1, 4, 1),
             };
             foreach (var item in _speakerCombo.Items)
                 speakerCombo.Items.Add(item);
@@ -1223,21 +1242,32 @@ namespace Legacy
 
             var portraitBox = new PictureBox
             {
-                Size = new Size(48, 48),
+                Size = new Size(40, 40),
+                Location = new Point(4, 3),
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = Color.FromArgb(24, 32, 48),
                 Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon(),
             };
 
-            var miniPreview = new DialogPreviewControl(scale: 1);
-            void RefreshMiniPreview()
+            string scriptCtx = DescribePrecedingScriptContext(stepIndex);
+            string FormatDetails()
             {
-                var p = GetPortrait(st.Character);
-                string sub = DialogPreview.PreviewSubstitutedText(st.Text, st.ArgScript);
-                miniPreview.SetContent(st.Character, st.Position, st.Center, sub, p.Image);
+                string speakerName = DialogPreview.SpeakerLabel(_romForPreview, st.Character);
+                string baseInfo = $"Speaker: {speakerName}  ·  Pos: {st.Position}" + (st.Center ? "  ·  Centred" : "");
+                return string.IsNullOrEmpty(scriptCtx) ? baseInfo : $"{baseInfo}\r\n{scriptCtx}";
             }
-            RefreshMiniPreview();
+
+            var detailsLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                Height = string.IsNullOrEmpty(scriptCtx) ? 18 : 32,
+                Font = new Font("Segoe UI", 7.5f),
+                ForeColor = Color.FromArgb(72, 82, 96),
+                Padding = new Padding(6, 1, 6, 1),
+                Text = FormatDetails(),
+                AutoEllipsis = true,
+            };
 
             var msgBox = new TextBox
             {
@@ -1251,9 +1281,9 @@ namespace Legacy
 
             if (_visualSequenceOnly)
             {
-                var btnRemove = new Button { Text = "×", Width = 26, Dock = DockStyle.Right };
-                var btnDown = new Button { Text = "▼", Width = 26, Dock = DockStyle.Right, Enabled = stepIndex < _steps.Count - 1 };
-                var btnUp = new Button { Text = "▲", Width = 26, Dock = DockStyle.Right, Enabled = stepIndex > 0 };
+                var btnRemove = new Button { Text = "×", Width = 24, Dock = DockStyle.Right };
+                var btnDown = new Button { Text = "▼", Width = 24, Dock = DockStyle.Right, Enabled = stepIndex < _steps.Count - 1 };
+                var btnUp = new Button { Text = "▲", Width = 24, Dock = DockStyle.Right, Enabled = stepIndex > 0 };
                 btnUp.Click += (_, _) => MoveStepAt(stepIndex, -1);
                 btnDown.Click += (_, _) => MoveStepAt(stepIndex, +1);
                 btnRemove.Click += (_, _) => RemoveStepAt(stepIndex);
@@ -1263,14 +1293,13 @@ namespace Legacy
                 header.Controls.Add(btnDown);
                 header.Controls.Add(btnRemove);
 
-                var topMeta = new Panel { Dock = DockStyle.Top, Height = 52, Padding = new Padding(6, 2, 6, 2) };
-                portraitBox.Location = new Point(6, 2);
-                var metaRight = new Panel { Dock = DockStyle.Fill, Padding = new Padding(60, 0, 0, 0) };
-                var posRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 26, WrapContents = false, Margin = new Padding(0) };
-                var posCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+                var topMeta = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(4, 2, 4, 2) };
+                var metaRight = new Panel { Dock = DockStyle.Fill, Padding = new Padding(48, 0, 0, 0) };
+                var posRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 23, WrapContents = false, Margin = new Padding(0) };
+                var posCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 128 };
                 posCombo.Items.AddRange(new object[] { "Auto (engine)", "Top (Y 40)", "Middle (Y 80)", "Bottom (Y 120)" });
                 posCombo.SelectedIndex = Math.Clamp((int)st.Position, 0, 3);
-                var centerChk = new CheckBox { Text = "Centre (^)", AutoSize = true, Checked = st.Center, Margin = new Padding(6, 4, 0, 0) };
+                var centerChk = new CheckBox { Text = "Centre (^)", AutoSize = true, Checked = st.Center, Margin = new Padding(6, 3, 0, 0) };
                 posRow.Controls.Add(posCombo);
                 posRow.Controls.Add(centerChk);
 
@@ -1279,19 +1308,12 @@ namespace Legacy
                 topMeta.Controls.Add(portraitBox);
                 topMeta.Controls.Add(metaRight);
 
-                var previewHost = new Panel { Dock = DockStyle.Bottom, Height = 164, Padding = new Padding(0, 2, 0, 2) };
-                miniPreview.Anchor = AnchorStyles.Top;
-                miniPreview.Location = new Point(Math.Max(4, (previewHost.Width - miniPreview.Width) / 2), 4);
-                previewHost.Resize += (_, _) => miniPreview.Left = Math.Max(4, (previewHost.Width - miniPreview.Width) / 2);
-                previewHost.Controls.Add(miniPreview);
-
-                var msgWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 2, 6, 2) };
+                var msgWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 2, 6, 4) };
                 msgWrap.Controls.Add(msgBox);
 
                 msgBox.TextChanged += (_, _) =>
                 {
                     st.Text = msgBox.Text;
-                    RefreshMiniPreview();
                     RefreshListLabelsQuiet();
                 };
                 speakerCombo.SelectedIndexChanged += (_, _) =>
@@ -1299,23 +1321,23 @@ namespace Legacy
                     if (speakerCombo.SelectedIndex < 0) return;
                     st.Character = (byte)speakerCombo.SelectedIndex;
                     portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
-                    RefreshMiniPreview();
+                    detailsLabel.Text = FormatDetails();
                     RefreshListLabelsQuiet();
                 };
                 posCombo.SelectedIndexChanged += (_, _) =>
                 {
                     if (posCombo.SelectedIndex < 0) return;
                     st.Position = (BoxPosition)posCombo.SelectedIndex;
-                    RefreshMiniPreview();
+                    detailsLabel.Text = FormatDetails();
                 };
                 centerChk.CheckedChanged += (_, _) =>
                 {
                     st.Center = centerChk.Checked;
-                    RefreshMiniPreview();
+                    detailsLabel.Text = FormatDetails();
                 };
 
                 card.Controls.Add(msgWrap);
-                card.Controls.Add(previewHost);
+                card.Controls.Add(detailsLabel);
                 card.Controls.Add(topMeta);
                 card.Controls.Add(header);
                 wrapper.Controls.Add(card);
@@ -1335,23 +1357,9 @@ namespace Legacy
 
             var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
 
-            var iconCol = new Panel { Dock = DockStyle.Left, Width = 64 };
-            portraitBox.Location = new Point(6, 4);
-            var idLabel = new Label
-            {
-                Location = new Point(2, 56),
-                Size = new Size(58, 36),
-                TextAlign = ContentAlignment.TopCenter,
-                Font = new Font("Segoe UI", 7.5f),
-                ForeColor = Color.DimGray,
-                Text = $"ID {st.Character}\r\n{st.Position}",
-            };
+            var iconCol = new Panel { Dock = DockStyle.Left, Width = 52 };
+            portraitBox.Location = new Point(4, 2);
             iconCol.Controls.Add(portraitBox);
-            iconCol.Controls.Add(idLabel);
-
-            var previewCol = new Panel { Dock = DockStyle.Right, Width = 248, Padding = new Padding(6, 0, 0, 0) };
-            miniPreview.Location = new Point(6, 0);
-            previewCol.Controls.Add(miniPreview);
 
             msgBox.TextChanged += (_, _) =>
             {
@@ -1363,7 +1371,6 @@ namespace Legacy
                     _loading = false;
                     UpdatePreview();
                 }
-                RefreshMiniPreview();
                 RefreshListLabelsQuiet();
             };
 
@@ -1372,7 +1379,7 @@ namespace Legacy
                 if (speakerCombo.SelectedIndex < 0) return;
                 st.Character = (byte)speakerCombo.SelectedIndex;
                 portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
-                idLabel.Text = $"ID {st.Character}\r\n{st.Position}";
+                detailsLabel.Text = FormatDetails();
                 if (_shown == st && _messagePanel.Visible)
                 {
                     _loading = true;
@@ -1381,15 +1388,14 @@ namespace Legacy
                     _loading = false;
                     UpdatePreview();
                 }
-                RefreshMiniPreview();
                 RefreshListLabelsQuiet();
             };
 
             body.Controls.Add(msgBox);
-            body.Controls.Add(previewCol);
             body.Controls.Add(iconCol);
 
             card.Controls.Add(body);
+            card.Controls.Add(detailsLabel);
             card.Controls.Add(header);
             wrapper.Controls.Add(card);
             return wrapper;
@@ -1438,10 +1444,10 @@ namespace Legacy
             var (hasWarn, warnMsg) = DialogPreview.CheckLineWidths(speaker, previewText);
             int style = DialogPreview.BoxStyle(speaker);
             _speakerInfo.ForeColor = hasWarn ? Color.Firebrick : Color.DimGray;
-            _speakerInfo.Text = $"Speaker {speaker}: {cached.What}  |  box {DialogPreview.BoxWidth(speaker)} px wide, style {style}." +
-                                (speaker != 0 && cached.Image == null ? "  (no portrait bitmap for this id)" : "") +
+            _msgIconBox.Image = cached.Image ?? GetFallbackMessageIcon();
+            string speakerName = DialogPreview.SpeakerLabel(_romForPreview, speaker);
+            _speakerInfo.Text = $"{speakerName}  |  {cached.What}  |  Box {DialogPreview.BoxWidth(speaker)}px, Style {style}" +
                                 (hasWarn && warnMsg != null ? $"\r\n{warnMsg}" : "");
-            _preview.SetContent(speaker, (BoxPosition)Math.Max(0, _position.SelectedIndex), _center.Checked, previewText, cached.Image);
         }
 
         private void InsertArgTemplate(string zenkaiCode)
