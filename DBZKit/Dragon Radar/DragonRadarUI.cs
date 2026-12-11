@@ -65,6 +65,7 @@ namespace Dragon_Radar
                     Dock = DockStyle.Fill,
                     Margin = new Padding(3),
                     Enabled = false,
+                    Visible = false,
                 };
 
                 foreach (var b in new[] { editScriptButton, editDialogueButton, _setCheckFlagButton, _previewScriptButton, deleteTriggerButton })
@@ -84,6 +85,12 @@ namespace Dragon_Radar
                 propertiesTabPage.Padding = new Padding(6);
                 propertiesTabPage.BackColor = Color.FromArgb(246, 248, 251);
                 propertiesGroupBox.BackColor = Color.White;
+                propertiesGroupBox.AutoSize = true;
+                propertiesGroupBox.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                propertiesGroupBox.MinimumSize = new Size(0, 110);
+                propertiesGroupBox.Padding = new Padding(6, 4, 6, 8);
+                propertiesLabel.AutoSize = true;
+                propertiesLabel.MaximumSize = new Size(365, 0);
                 propertiesLabel.Font = new Font("Segoe UI", 9f);
                 _actionsBox.BackColor = Color.White;
 
@@ -109,6 +116,7 @@ namespace Dragon_Radar
             var workArea = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1440, 900);
             ClientSize = new Size(Math.Min(1600, Math.Max(1100, workArea.Width - 40)), Math.Min(940, Math.Max(720, workArea.Height - 40)));
             viewportToolStrip.GripStyle = ToolStripGripStyle.Hidden;
+            viewportToolStrip.Padding = new Padding(6, 0, 4, 0);
             viewportToolStrip.CanOverflow = true;
             viewportToolStrip.LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow;
 
@@ -926,7 +934,7 @@ namespace Dragon_Radar
             sidebarTabControl.TabPages.Add(tab);
             sidebarTabControl.TabPages.Remove(tilesTabPage); // its list now lives in the Editor tab
             sidebarTabControl.SelectedTab = tab;
-            sidebarTabControl.Width = 350;                    // room for the palette + controls side by side
+            sidebarTabControl.Width = 400;                    // room for the palette + controls side by side
         }
 
         private Label _selectedTileInfo = null!;
@@ -5434,10 +5442,18 @@ namespace Dragon_Radar
         private string DescribeTriggerEntity(Entity entity, int zeroIdx)
         {
             var warps = FindWarps(entity);
+            bool isWarp = warps.Count > 0;
+            int separateIdx = 0;
+            foreach (var e in _currentEntities)
+            {
+                if (e == entity) break;
+                if (e.Kind == EntityKind.Trigger && (FindWarps(e).Count > 0) == isWarp)
+                    separateIdx++;
+            }
             string cond = entity.TypeId != 0 ? $" if {DescribeTriggerCondition(entity.TypeId)}" : "";
-            if (warps.Count > 0)
-                return $"Warp #{zeroIdx} -> {DescribeWarpTarget(warps[0])} ({entity.Width}x{entity.Height}){cond}";
-            return $"Trigger #{zeroIdx} ({entity.Width}x{entity.Height}){cond}";
+            if (isWarp)
+                return $"Warp #{separateIdx} -> {DescribeWarpTarget(warps[0])} ({entity.Width}x{entity.Height}){cond}";
+            return $"Trigger #{separateIdx} ({entity.Width}x{entity.Height}){cond}";
         }
 
         private string DescribeEntityAt(int index)
@@ -6902,6 +6918,8 @@ namespace Dragon_Radar
                     _previewCommandCombo.SelectedIndex = 0;
                 _previewCommandCombo.EndUpdate();
             }
+            if (_previewCommandCombo != null)
+                _previewCommandCombo.Visible = _previewCommandCombo.Items.Count > 0;
             if (_previewScriptButton != null && !_previewRunning)
                 _previewScriptButton.Enabled = previewSteps.Count > 0 || editScriptButton.Enabled || editDialogueButton.Enabled;
         }

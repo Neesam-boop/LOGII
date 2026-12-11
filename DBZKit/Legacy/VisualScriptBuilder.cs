@@ -435,7 +435,12 @@ namespace Legacy
             StepKind.FireKiBlast => $"Fire Ki Blast: {CharName(s.A)} -> {CharName(s.B)} (speed {s.C})",
             StepKind.FlashScreenColor => $"Flash Color: {CharName(s.A)} RGB({s.B},{s.C},{s.D}) {s.E}f",
             StepKind.RegisterScouter => $"Register Scouter: {ScouterName(s.A)}",
-            StepKind.ShowBossHealthBar => $"Boss Health Bar: {CharName(s.A)}",
+            StepKind.ShowBossHealthBar => s.B switch
+            {
+                1 => $"Boss Health Bar Range: {CharName(s.A)} ({s.C}..{s.D})",
+                2 => "Hide Boss Health Bar",
+                _ => $"Boss Health Bar: {CharName(s.A)}",
+            },
             StepKind.HideDecoration => $"Hide Decoration: #{s.A}",
             StepKind.StoryFlag => s.B switch
             {
@@ -605,7 +610,9 @@ namespace Legacy
                         lines.Add($"{pad}RegisterScouterEntry({s.A}); // {ScouterName(s.A)}");
                         break;
                     case StepKind.ShowBossHealthBar:
-                        lines.Add($"{pad}ShowBossHealthBar({s.A}); // {CharName(s.A)}");
+                        if (s.B == 1) lines.Add($"{pad}ShowBossHealthBarRange({s.A}, {s.C}, {s.D}); // {CharName(s.A)}");
+                        else if (s.B == 2) lines.Add($"{pad}HideBossHealthBar();");
+                        else lines.Add($"{pad}ShowBossHealthBar({s.A}); // {CharName(s.A)}");
                         break;
                     case StepKind.HideDecoration:
                         lines.Add($"{pad}HideDecoration({s.A});");
@@ -859,7 +866,9 @@ namespace Legacy
                     ("FireKiBlastAtChar", 3) => new VisualStep { Kind = StepKind.FireKiBlast, A = args[0], B = args[1], C = args[2] },
                     ("FlashScreenColor", 5) => new VisualStep { Kind = StepKind.FlashScreenColor, A = args[0], B = args[1], C = args[2], D = args[3], E = args[4] },
                     ("RegisterScouterEntry", 1) => new VisualStep { Kind = StepKind.RegisterScouter, A = args[0] },
-                    ("ShowBossHealthBar", 1) => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = args[0] },
+                    ("ShowBossHealthBar", 1) => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = args[0], B = 0 },
+                    ("ShowBossHealthBarRange", 3) => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = args[0], B = 1, C = args[1], D = args[2] },
+                    ("HideBossHealthBar", 0) => new VisualStep { Kind = StepKind.ShowBossHealthBar, B = 2 },
                     ("HideDecoration", 1) => new VisualStep { Kind = StepKind.HideDecoration, A = args[0] },
                     ("SetStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 0 },
                     ("ClearStoryFlag", 1) => new VisualStep { Kind = StepKind.StoryFlag, A = args[0], B = 1 },
@@ -1303,11 +1312,26 @@ namespace Legacy
 
                 case StepKind.ShowBossHealthBar:
                     {
+                        var mode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
+                        mode.Items.AddRange(new object[] { "Show Boss HP Bar", "Show Boss HP Bar Range (Min / Max)", "Hide Boss HP Bar" });
+                        mode.SelectedIndex = Math.Clamp(s.B, 0, 2);
+                        mode.SelectedIndexChanged += (_, _) => { s.B = mode.SelectedIndex; RefreshList(idx); BuildStepEditor(); EmitCode(); };
+                        if (s.B == 2)
+                        {
+                            AddRow("Mode:", mode);
+                            break;
+                        }
                         var pic = MakePreviewBox();
                         BuildWithPreview(add =>
                         {
+                            add("Mode:", mode);
                             add("Character:", ListCombo(_characters, s.A, v => s.A = v));
                             add("Char ID:", Num(s.A, 0, 255, v => s.A = v));
+                            if (s.B == 1)
+                            {
+                                add("Min HP:", Num(s.C, 0, 65535, v => s.C = v));
+                                add("Max HP:", Num(s.D, 0, 65535, v => s.D = v));
+                            }
                         }, pic);
                         StartAnimPreview(s.A, 0, pic);
                         break;
