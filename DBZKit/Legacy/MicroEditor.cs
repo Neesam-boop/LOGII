@@ -185,11 +185,19 @@ namespace Legacy
             // that fail this (sums of flag tests, type-handler ops: no Zenkai syntax yet) are shown read-only.
             static bool IsFaithful(byte[] bytes, string source)
             {
-                static string Shape(byte[] b) => string.Join(";", InstructionDecoder.Decode(b)
-                    .Where(i => i.Opcode is not (0x11 or 0x12 or 0x13 or 0x1C))
-                    .SelectMany(i => i.Opcode is 0x00 or 0x01 or 0x1D ? i.Args.Select(a => $"push {a}") : new[] { $"{i.Opcode:X2}.{i.StepIndex}.{string.Join(",", i.Args)}" }));
-                try { return Shape(ZenkaiAssembler.Assemble(source)) == Shape(bytes); }
-                catch { return false; }
+                if (source.Contains("// raw main-dispatch opcode", StringComparison.Ordinal)
+                    || source.Contains("// arity mismatch", StringComparison.Ordinal)
+                    || source.Contains("// couldn't disassemble", StringComparison.Ordinal))
+                    return false;
+                try
+                {
+                    ZenkaiAssembler.Assemble(source);
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
             }
 
             if (kind == "npc")

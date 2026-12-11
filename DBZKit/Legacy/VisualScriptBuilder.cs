@@ -1499,7 +1499,8 @@ namespace Legacy
                     break;
                 case StepKind.RawScriptStep:
                     {
-                        flow.Controls.Add(new Label { Text = s.ScriptReadOnly ? "Raw Script (Read-Only):" : "Raw Script Code:", AutoSize = true, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 3) });
+                        var rawHdr = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 3) };
+                        var rawLbl = new Label { Text = s.ScriptReadOnly ? "Raw Script (Read-Only):" : "Raw Script Code:", AutoSize = true, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Margin = new Padding(0, 4, 6, 0) };
                         var rawBox = new TextBox
                         {
                             Multiline = true,
@@ -1511,6 +1512,20 @@ namespace Legacy
                             Text = s.TextArg,
                             ReadOnly = s.ScriptReadOnly,
                         };
+                        rawHdr.Controls.Add(rawLbl);
+                        if (s.ScriptReadOnly)
+                        {
+                            var unlockBtn = new Button { Text = "Unlock Editing", AutoSize = true, Height = 23 };
+                            unlockBtn.Click += (_, _) =>
+                            {
+                                s.ScriptReadOnly = false;
+                                rawBox.ReadOnly = false;
+                                rawLbl.Text = "Raw Script Code:";
+                                unlockBtn.Visible = false;
+                            };
+                            rawHdr.Controls.Add(unlockBtn);
+                        }
+                        flow.Controls.Add(rawHdr);
                         rawBox.TextChanged += (_, _) => { s.TextArg = rawBox.Text; RefreshList(idx); EmitCode(); };
                         flow.Controls.Add(rawBox);
                         break;

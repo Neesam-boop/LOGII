@@ -2471,28 +2471,170 @@ namespace Dragon_Radar
         }
 
         private TabPage? _visualScriptTabPage;
+        private Panel? _visualScriptHeaderBar;
+        private Panel? _visualScriptContentHost;
+        private Label? _visualScriptTitleLabel;
+        private ToolStripDropDownButton? _visualScriptEditMenuBtn;
         private string? _loadedVisualScriptKey;
+        private string? _activeVisualMicroArgs;
         private bool _visualScriptCommitting;
 
         private void BuildVisualScriptTab()
         {
             _visualScriptTabPage = new TabPage("Visual Script") { Padding = new Padding(0) };
+
+            _visualScriptHeaderBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 28,
+                BackColor = Color.FromArgb(226, 234, 246),
+                Padding = new Padding(4, 2, 4, 2),
+            };
+
+            var strip = new ToolStrip
+            {
+                Dock = DockStyle.Left,
+                AutoSize = true,
+                GripStyle = ToolStripGripStyle.Hidden,
+                RenderMode = ToolStripRenderMode.System,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0),
+            };
+
+            _visualScriptEditMenuBtn = new ToolStripDropDownButton("Script Edit")
+            {
+                ToolTipText = "Switch to Check Flag, Entry Map, Leaving Map, or Variation Script",
+            };
+            _visualScriptEditMenuBtn.DropDownItems.Add("Check Flag Script", null, (_, _) => OpenVisualScriptMenuChoice("checkflag"));
+            _visualScriptEditMenuBtn.DropDownItems.Add("Entry Map Script", null, (_, _) => OpenVisualScriptMenuChoice("enter"));
+            _visualScriptEditMenuBtn.DropDownItems.Add("Leaving Map Script", null, (_, _) => OpenVisualScriptMenuChoice("leave"));
+            _visualScriptEditMenuBtn.DropDownItems.Add("Variation Script", null, (_, _) => OpenVisualScriptMenuChoice("variation"));
+
+            var backToEntityBtn = new ToolStripButton("Selected")
+            {
+                ToolTipText = "Load the currently selected trigger/entity's main script",
+            };
+            backToEntityBtn.Click += (_, _) => LoadSelectedIntoVisualScriptTab(forceReload: true);
+
+            strip.Items.Add(_visualScriptEditMenuBtn);
+            strip.Items.Add(backToEntityBtn);
+
+            _visualScriptTitleLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "Visual Script",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(28, 56, 96),
+                AutoEllipsis = true,
+                Padding = new Padding(4, 0, 4, 0),
+            };
+
+            var wideBtn = new Button { Text = "Wide", AutoSize = true, Dock = DockStyle.Right, Height = 23 };
+            wideBtn.Click += (_, _) =>
+            {
+                if (!string.IsNullOrEmpty(_activeVisualMicroArgs))
+                    OpenEmbeddedLegacyEditor(_activeVisualMicroArgs);
+                else
+                    EditSelectedPayload();
+            };
+
+            _visualScriptHeaderBar.Controls.Add(_visualScriptTitleLabel);
+            _visualScriptHeaderBar.Controls.Add(strip);
+            _visualScriptHeaderBar.Controls.Add(wideBtn);
+
+            _visualScriptContentHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0) };
+
+            _visualScriptTabPage.Controls.Add(_visualScriptContentHost);
+            _visualScriptTabPage.Controls.Add(_visualScriptHeaderBar);
+
             sidebarTabControl.Controls.Add(_visualScriptTabPage);
             sidebarTabControl.SelectedIndexChanged += (_, _) =>
             {
                 if (sidebarTabControl.SelectedTab == _visualScriptTabPage)
                     LoadSelectedIntoVisualScriptTab();
             };
-            ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map to automatically load its Visual Script.");
+            ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map — or use Script Edit above.");
+        }
+
+        private void OpenVisualScriptMenuChoice(string choice)
+        {
+            if (_rom == null)
+            {
+                ShowVisualScriptMessage("Open a ROM first.");
+                return;
+            }
+
+            if (choice == "checkflag")
+            {
+                if (_selectedIndex < 0 || _selectedIndex >= _currentEntities.Count)
+                {
+                    ShowVisualScriptMessage("Select a trigger, object, item, NPC, or enemy on the map first to edit its Check Flag Script.");
+                    return;
+                }
+                if (!MaterializeSelected()) return;
+                var entity = _currentEntities[_selectedIndex];
+                int condAddr = 0;
+                switch (entity.Kind)
+                {
+                    case EntityKind.Trigger when IsMainListTrigger(entity):
+                        condAddr = entity.SourceAddress;
+                        break;
+                    case EntityKind.Object when entity.SourceAddress > 0:
+                        int objPtr = BitConverter.ToInt32(_rom.ReadBytesAt(entity.SourceAddress, 4)) & 0x01FFFFFF;
+                        if (objPtr > 0 && objPtr + 4 <= _rom.Length) condAddr = objPtr;
+                        break;
+                    case EntityKind.Item:
+                        condAddr = entity.SourceAddress;
+                        break;
+                    case EntityKind.Character:
+                    case EntityKind.Enemy:
+                        if (entity.SourceAddress > 0) condAddr = entity.SourceAddress + 4;
+                        break;
+                }
+                if (condAddr <= 0 || condAddr + 4 > _rom.Length)
+                {
+                    ShowVisualScriptMessage("The selected entity does not have a Check Flag Script.");
+                    return;
+                }
+                string title = $"{DescribeEntityAt(_selectedIndex)} — Check Flag Script";
+                string key = $"checkflag:{_currentMapOffset}:{condAddr}";
+                LoadPayloadIntoVisualScriptTab("npc", condAddr, title, null, false, key);
+                return;
+            }
+
+            if (_currentEntry == null || CurrentMapEntryAddress() is not int entry)
+            {
+                ShowVisualScriptMessage("Open a map first to edit map scripts.");
+                return;
+            }
+
+            int offset = choice switch
+            {
+                "enter" => EnterScriptOffset,
+                "leave" => LeaveScriptOffset,
+                _ => VariationScriptOffset,
+            };
+            string label = choice switch
+            {
+                "enter" => "Entry Map Script",
+                "leave" => "Leaving Map Script",
+                _ => "Variation Script",
+            };
+            string mapTitle = $"Z{_currentEntry.Zone} A{_currentEntry.Area} — {label}";
+            string mapKey = $"map:{entry}:{offset}";
+            LoadPayloadIntoVisualScriptTab("script", entry + offset, mapTitle, null, false, mapKey);
         }
 
         private void ShowVisualScriptMessage(string text)
         {
-            if (_visualScriptTabPage == null) return;
+            if (_visualScriptContentHost == null) return;
             _loadedVisualScriptKey = null;
-            while (_visualScriptTabPage.Controls.Count > 0)
-                _visualScriptTabPage.Controls[0].Dispose();
-            _visualScriptTabPage.Controls.Add(new Label
+            _activeVisualMicroArgs = null;
+            if (_visualScriptTitleLabel != null) _visualScriptTitleLabel.Text = "Visual Script";
+            while (_visualScriptContentHost.Controls.Count > 0)
+                _visualScriptContentHost.Controls[0].Dispose();
+            _visualScriptContentHost.Controls.Add(new Label
             {
                 Dock = DockStyle.Fill,
                 Text = text,
@@ -2505,10 +2647,10 @@ namespace Dragon_Radar
 
         private void LoadSelectedIntoVisualScriptTab(bool forceReload = false)
         {
-            if (_visualScriptTabPage == null || _visualScriptCommitting) return;
+            if (_visualScriptContentHost == null || _visualScriptCommitting) return;
             if (_rom == null || _selectedIndex < 0 || _selectedIndex >= _currentEntities.Count)
             {
-                ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map to automatically load its Visual Script.");
+                ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map — or use Script Edit above.");
                 return;
             }
 
@@ -2523,7 +2665,7 @@ namespace Dragon_Radar
             switch (entity.Kind)
             {
                 case EntityKind.Trigger when ReadDoorWarp(entity) != null:
-                    ShowVisualScriptMessage("Door warps use a destination map and coordinates instead of a script.\r\nUse the Properties tab to edit this warp.");
+                    ShowVisualScriptMessage("Door warps use a destination map and coordinates instead of a script.\r\nUse the Properties tab to edit this warp, or Script Edit above for map scripts.");
                     return;
 
                 case EntityKind.Trigger when IsSavePoint(entity):
@@ -2603,7 +2745,13 @@ namespace Dragon_Radar
             }
 
             string key = $"{_currentMapOffset}:{entity.Kind}:{entity.SourceAddress}:{field}:{kind}";
-            if (!forceReload && key == _loadedVisualScriptKey && _visualScriptTabPage.Controls.OfType<Form>().Any())
+            LoadPayloadIntoVisualScriptTab(kind, field, title, condField, forceDialogue, key, forceReload);
+        }
+
+        private void LoadPayloadIntoVisualScriptTab(string kind, int field, string title, int? condField, bool forceDialogue, string key, bool forceReload = false)
+        {
+            if (_rom == null || _visualScriptContentHost == null || _visualScriptCommitting) return;
+            if (!forceReload && key == _loadedVisualScriptKey && _visualScriptContentHost.Controls.OfType<Form>().Any())
                 return;
 
             try
@@ -2636,43 +2784,25 @@ namespace Dragon_Radar
 
                 if (form == null)
                 {
-                    ShowVisualScriptMessage("Could not load a visual script for the selected entity.");
+                    ShowVisualScriptMessage("Could not load a visual script for the selected item.");
                     return;
                 }
 
-                while (_visualScriptTabPage.Controls.Count > 0)
-                    _visualScriptTabPage.Controls[0].Dispose();
-
-                var topBar = new Panel
-                {
-                    Dock = DockStyle.Top,
-                    Height = 30,
-                    BackColor = Color.FromArgb(226, 234, 246),
-                    Padding = new Padding(8, 3, 6, 3),
-                };
-                var lbl = new Label
-                {
-                    Dock = DockStyle.Fill,
-                    Text = title,
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                    ForeColor = Color.FromArgb(28, 56, 96),
-                    AutoEllipsis = true,
-                };
-                var wideBtn = new Button { Text = "Wide View", AutoSize = true, Dock = DockStyle.Right };
-                wideBtn.Click += (_, _) => EditSelectedPayload();
-                topBar.Controls.Add(lbl);
-                topBar.Controls.Add(wideBtn);
+                while (_visualScriptContentHost.Controls.Count > 0)
+                    _visualScriptContentHost.Controls[0].Dispose();
 
                 form.TopLevel = false;
                 form.FormBorderStyle = FormBorderStyle.None;
                 form.MinimumSize = Size.Empty;
                 form.Dock = DockStyle.Fill;
 
-                _visualScriptTabPage.Controls.Add(form);
-                _visualScriptTabPage.Controls.Add(topBar);
+                _visualScriptContentHost.Controls.Add(form);
                 form.Show();
                 _loadedVisualScriptKey = key;
+                if (_visualScriptTitleLabel != null) _visualScriptTitleLabel.Text = title;
+                string condArg = condField is > 0 ? $" --cond-field=0x{condField.Value:X}" : "";
+                string dlgArg = forceDialogue && kind == "enemy" ? " --dialogue" : "";
+                _activeVisualMicroArgs = $"--kind={kind} --field=0x{field:X} --title=\"{title.Replace('"', '\'')}\"{condArg}{dlgArg}";
             }
             catch (Exception ex)
             {
