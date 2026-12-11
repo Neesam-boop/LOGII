@@ -193,7 +193,7 @@ namespace Legacy
         private readonly List<NamedId> _scouters = new();
         private readonly List<VisualStep> _steps = new();
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
-        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 250, Padding = new Padding(8), BorderStyle = BorderStyle.FixedSingle };
+        private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 145, Padding = new Padding(4), BorderStyle = BorderStyle.FixedSingle };
         private readonly Label _banner = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4), ForeColor = Color.DarkGoldenrod, Visible = false };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 160 };
         private readonly List<Bitmap> _animFrames = new();
@@ -258,11 +258,11 @@ namespace Legacy
                 ("Other Opcode", () => new VisualStep { Kind = StepKind.CustomOpcode, OpcodeName = AllOpcodes[0].Name, Args = new int[Math.Max(0, AllOpcodes[0].Arity)] }),
             };
 
-            var cmdCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155, Margin = new Padding(2, 3, 4, 2) };
+            var cmdCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 136, Margin = new Padding(2, 3, 3, 2) };
             foreach (var c in cmdFactories) cmdCombo.Items.Add(c.Label);
             cmdCombo.SelectedIndex = 0;
 
-            var addBtn = new Button { Text = "+ Add", AutoSize = true, Margin = new Padding(0, 2, 6, 2) };
+            var addBtn = new Button { Text = "Add", Width = 44, Height = 23, Margin = new Padding(0, 2, 4, 2) };
             addBtn.Click += (_, _) =>
             {
                 if (_readOnly || cmdCombo.SelectedIndex < 0) return;
@@ -271,21 +271,23 @@ namespace Legacy
                 EmitCode();
             };
 
-            var upBtn = new Button { Text = "▲", Width = 28, Margin = new Padding(0, 2, 2, 2) };
-            var downBtn = new Button { Text = "▼", Width = 28, Margin = new Padding(0, 2, 2, 2) };
-            var delBtn = new Button { Text = "Remove", AutoSize = true, Margin = new Padding(0, 2, 2, 2) };
+            var upBtn = new Button { Text = "▲", Width = 25, Height = 23, Margin = new Padding(0, 2, 2, 2) };
+            var downBtn = new Button { Text = "▼", Width = 25, Height = 23, Margin = new Padding(0, 2, 2, 2) };
+            var delBtn = new Button { Text = "×", Width = 25, Height = 23, Margin = new Padding(0, 2, 0, 2) };
             upBtn.Click += (_, _) => MoveStep(-1);
             downBtn.Click += (_, _) => MoveStep(1);
             delBtn.Click += (_, _) => RemoveStep();
 
-            var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4, 2, 4, 2) };
+            var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 29, WrapContents = false, Padding = new Padding(2, 1, 2, 1) };
             topBar.Controls.AddRange(new Control[] { cmdCombo, addBtn, upBtn, downBtn, delBtn });
 
             _list.SelectedIndexChanged += (_, _) => { if (!_updatingUi) BuildStepEditor(); };
 
+            var edSplit = new Splitter { Dock = DockStyle.Bottom, Height = 3, BackColor = SystemColors.ControlDark };
             Controls.Add(_list);
             Controls.Add(_banner);
             Controls.Add(topBar);
+            Controls.Add(edSplit);
             Controls.Add(_editorHost);
         }
 
@@ -1138,14 +1140,14 @@ namespace Legacy
             void AddRow(string label, params Control[] cs)
             {
                 var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-                r.Controls.Add(new Label { Text = label, Width = 115, Margin = new Padding(0, 5, 4, 0) });
+                r.Controls.Add(new Label { Text = label, Width = 86, Margin = new Padding(0, 5, 3, 0) });
                 r.Controls.AddRange(cs);
                 flow.Controls.Add(r);
             }
 
             ComboBox ListCombo(List<NamedId> items, int selectedId, Action<int> onChange)
             {
-                var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
+                var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, Enabled = !_readOnly };
                 cb.Items.AddRange(items.ToArray());
                 cb.SelectedItem = items.FirstOrDefault(x => x.Id == selectedId) ?? items.FirstOrDefault();
                 cb.SelectedIndexChanged += (_, _) => { if (cb.SelectedItem is NamedId n) { onChange(n.Id); RefreshList(idx); EmitCode(); } };
@@ -1154,7 +1156,7 @@ namespace Legacy
 
             ComboBox ArrayCombo(NamedId[] items, int selectedId, Action<int> onChange)
             {
-                var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, Enabled = !_readOnly };
+                var cb = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180, Enabled = !_readOnly };
                 cb.Items.AddRange(items);
                 cb.SelectedItem = items.FirstOrDefault(x => x.Id == selectedId) ?? items[0];
                 cb.SelectedIndexChanged += (_, _) => { if (cb.SelectedItem is NamedId n) { onChange(n.Id); RefreshList(idx); EmitCode(); } };
@@ -1163,7 +1165,7 @@ namespace Legacy
 
             NumericUpDown Num(int val, int min, int max, Action<int> onChange)
             {
-                var nud = new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Clamp(val, min, max), Width = 90, Enabled = !_readOnly };
+                var nud = new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Clamp(val, min, max), Width = 72, Enabled = !_readOnly };
                 nud.ValueChanged += (_, _) => { onChange((int)nud.Value); RefreshList(idx); EmitCode(); };
                 return nud;
             }
@@ -1175,7 +1177,7 @@ namespace Legacy
                 addLeftRows((lbl, c) =>
                 {
                     var r = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
-                    r.Controls.Add(new Label { Text = lbl, Width = 100, Margin = new Padding(0, 5, 4, 0) });
+                    r.Controls.Add(new Label { Text = lbl, Width = 80, Margin = new Padding(0, 5, 3, 0) });
                     r.Controls.Add(c);
                     leftCols.Controls.Add(r);
                 });

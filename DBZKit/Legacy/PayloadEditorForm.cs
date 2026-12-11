@@ -428,7 +428,7 @@ namespace Legacy
             // button's DialogResult alone doesn't close it -- that's why Cancel used to do nothing.
             var cancel = new Button { Text = "Cancel", Width = 90, Dock = DockStyle.Right };
             cancel.Click += (_, _) => Close();
-            var bar = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(6) };
+            var bar = new Panel { Dock = DockStyle.Bottom, Height = visualSequenceOnly ? 32 : 38, Padding = new Padding(4) };
             _unlockScriptBtn.Click += (_, _) =>
             {
                 if (_shown == null || !_shown.IsScript) return;
@@ -465,11 +465,10 @@ namespace Legacy
                 var condBar = new FlowLayoutPanel
                 {
                     Dock = DockStyle.Top,
-                    AutoSize = visualSequenceOnly,
-                    Height = 36,
-                    Padding = new Padding(6, 4, 6, 4),
+                    Height = 30,
+                    Padding = new Padding(6, 3, 4, 2),
                     BackColor = SystemColors.ControlLight,
-                    WrapContents = visualSequenceOnly,
+                    WrapContents = false,
                 };
                 _condMode.Items.AddRange(new object[]
                 {
@@ -480,13 +479,14 @@ namespace Legacy
                 });
                 if (!string.IsNullOrEmpty(cc.CustomLabel))
                     _condMode.Items.Add(cc.CustomLabel);
+                if (visualSequenceOnly) { _condMode.Width = 155; _condFlag.Width = 60; }
                 _condMode.SelectedIndex = Math.Clamp(cc.Mode, 0, _condMode.Items.Count - 1);
                 _condFlag.Value = Math.Clamp(cc.FlagId, 0, 65535);
                 _condFlag.Enabled = _condMode.SelectedIndex is 1 or 2 or 3;
                 _condMode.SelectedIndexChanged += (_, _) => _condFlag.Enabled = _condMode.SelectedIndex is 1 or 2 or 3;
-                condBar.Controls.Add(new Label { Text = "Check Flag (Appears when):", AutoSize = true, Margin = new Padding(0, 5, 6, 0), Font = new Font("Segoe UI", 9f, FontStyle.Bold) });
+                condBar.Controls.Add(new Label { Text = visualSequenceOnly ? "Flag:" : "Check Flag (Appears when):", AutoSize = true, Margin = new Padding(0, 4, 4, 0), Font = new Font("Segoe UI", 8.5f, FontStyle.Bold) });
                 condBar.Controls.Add(_condMode);
-                condBar.Controls.Add(new Label { Text = "Flag ID:", AutoSize = true, Margin = new Padding(10, 5, 4, 0) });
+                condBar.Controls.Add(new Label { Text = visualSequenceOnly ? "ID:" : "Flag ID:", AutoSize = true, Margin = new Padding(6, 4, 3, 0) });
                 condBar.Controls.Add(_condFlag);
                 Controls.Add(condBar);
             }
@@ -1045,7 +1045,7 @@ namespace Legacy
             }
 
             // Visual Sequence Mode: embed full interactive VisualScriptBuilder + optional Code view directly in the vertical flow
-            var vsWrapper = new Panel { Dock = DockStyle.Top, Height = 368, Padding = new Padding(0, 0, 0, 8) };
+            var vsWrapper = new Panel { Dock = DockStyle.Top, Height = 326, Padding = new Padding(0, 0, 0, 6) };
             var vsCard = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
             var vsHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(220, 234, 252), Padding = new Padding(6, 3, 4, 3) };
             var vsTitle = new Label
@@ -1181,7 +1181,7 @@ namespace Legacy
         private Control BuildInlineMessageCard(int stepIndex, Step st, bool indented)
         {
             int leftIndent = indented ? (_visualSequenceOnly ? 16 : 26) : 0;
-            int cardHeight = _visualSequenceOnly ? 366 : 204;
+            int cardHeight = _visualSequenceOnly ? 316 : 204;
             var wrapper = new Panel { Dock = DockStyle.Top, Height = cardHeight, Padding = new Padding(leftIndent, 0, 0, 8) };
             if (indented)
             {
@@ -1263,8 +1263,8 @@ namespace Legacy
                 header.Controls.Add(btnDown);
                 header.Controls.Add(btnRemove);
 
-                var topMeta = new Panel { Dock = DockStyle.Top, Height = 58, Padding = new Padding(6, 4, 6, 4) };
-                portraitBox.Location = new Point(6, 4);
+                var topMeta = new Panel { Dock = DockStyle.Top, Height = 52, Padding = new Padding(6, 2, 6, 2) };
+                portraitBox.Location = new Point(6, 2);
                 var metaRight = new Panel { Dock = DockStyle.Fill, Padding = new Padding(60, 0, 0, 0) };
                 var posRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 26, WrapContents = false, Margin = new Padding(0) };
                 var posCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
@@ -1279,7 +1279,7 @@ namespace Legacy
                 topMeta.Controls.Add(portraitBox);
                 topMeta.Controls.Add(metaRight);
 
-                var previewHost = new Panel { Dock = DockStyle.Bottom, Height = 168, Padding = new Padding(0, 4, 0, 2) };
+                var previewHost = new Panel { Dock = DockStyle.Bottom, Height = 164, Padding = new Padding(0, 2, 0, 2) };
                 miniPreview.Anchor = AnchorStyles.Top;
                 miniPreview.Location = new Point(Math.Max(4, (previewHost.Width - miniPreview.Width) / 2), 4);
                 previewHost.Resize += (_, _) => miniPreview.Left = Math.Max(4, (previewHost.Width - miniPreview.Width) / 2);
