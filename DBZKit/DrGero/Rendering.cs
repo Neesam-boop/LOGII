@@ -1776,6 +1776,20 @@ namespace DrGero.Rendering
                 // real EVB is larger than 1-EVA, producing exactly the reported
                 // "overly black at the edges" look. DrawBlendedLayer below does the real
                 // dual-coefficient math per-pixel instead.
+                if (options.DimExceptLayer is int activeIdx && layer.index != activeIdx)
+                {
+                    float alpha = Math.Clamp(options.DimmedLayerOpacity, 0.05f, 1f);
+                    using var attrs = new System.Drawing.Imaging.ImageAttributes();
+                    attrs.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = alpha });
+                    g.DrawImage(
+                        layer.bitmap,
+                        new Rectangle(0, drawY, layer.bitmap.Width, layer.bitmap.Height),
+                        0, 0, layer.bitmap.Width, layer.bitmap.Height,
+                        GraphicsUnit.Pixel,
+                        attrs);
+                    continue;
+                }
+
                 bool isBlendedTop = blendMode == 1 && ((blendTarget1Mask >> layer.index) & 1) != 0;
                 if (isBlendedTop)
                 {
@@ -2901,6 +2915,8 @@ namespace DrGero.Rendering
         public bool ShowBG2 { get; init; } = true;
         public bool ShowBG3 { get; init; } = true;
         public bool ShowCollision { get; init; } = false;
+        public int? DimExceptLayer { get; init; } = null;
+        public float DimmedLayerOpacity { get; init; } = 0.28f;
         public MapRenderOptions() { }
     }
 }

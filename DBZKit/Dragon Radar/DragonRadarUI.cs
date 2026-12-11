@@ -792,7 +792,7 @@ namespace Dragon_Radar
                 _layerItems[i] = box;
                 layerBoxes.Controls.Add(box);
             }
-            _isolateLayerButton = Check("Only edited layer", "While painting tiles, show only the layer being painted", isChecked: true);
+            _isolateLayerButton = Check("Dim other layers", "While painting tiles, dim non-selected BG layers so the edited layer stands out", isChecked: true);
             _showGridCheck = Check("Show grid", "Draw the 8x8 tile grid over the map (brighter lines mark 256-pixel chunk edges)");
             _snapGridCheck = Check("Snap to grid", "Tile brush: snap to a grid of brush-sized blocks so strokes line up. Dragging things on the map snaps to 8-pixel tiles.");
             _showGridCheck.CheckedChanged += (_, _) => mapPictureBox.Invalidate();
@@ -1327,10 +1327,17 @@ namespace Dragon_Radar
         // exactly what you're editing, with nothing above it hiding your strokes.
         private MapRenderOptions BuildRenderOptions()
         {
-            bool isolate = _isolateLayerButton is { Checked: true } && _paintTilesButton is { Checked: true };
+            bool dimOthers = _isolateLayerButton is { Checked: true } && _paintTilesButton is { Checked: true };
             int edited = _paintLayerCombo?.SelectedIndex ?? -1;
-            bool Show(int i) => isolate ? i == edited : (_layerItems[i]?.Checked ?? true);
-            return new MapRenderOptions { ShowBG0 = Show(0), ShowBG1 = Show(1), ShowBG2 = Show(2), ShowBG3 = Show(3) };
+            bool Show(int i) => _layerItems[i]?.Checked ?? true;
+            return new MapRenderOptions
+            {
+                ShowBG0 = Show(0),
+                ShowBG1 = Show(1),
+                ShowBG2 = Show(2),
+                ShowBG3 = Show(3),
+                DimExceptLayer = dimOthers && edited is >= 0 and <= 3 ? edited : null,
+            };
         }
 
         // Re-renders the map picture from the ROM (layer priority, blending, layer visibility) plus
