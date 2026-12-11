@@ -2954,6 +2954,10 @@ namespace Dragon_Radar
             tiledBtn.DropDownItems.Add(new ToolStripSeparator());
             tiledBtn.DropDownItems.Add("Export Current Map BG0-BG3 PNGs...", null, (_, _) => ExportCurrentMapBgLayers());
             tiledBtn.DropDownItems.Add("Export All Areas (BG0-BG3 PNGs)...", null, (_, _) => ExportAllAreasBgLayers());
+            tiledBtn.DropDownItems.Add(new ToolStripSeparator());
+            tiledBtn.DropDownItems.Add("Export BG Palette (.pal)...", null, (_, _) => ExportPalettePal(isObj: false));
+            tiledBtn.DropDownItems.Add("Export OBJ Palette (.pal)...", null, (_, _) => ExportPalettePal(isObj: true));
+            tiledBtn.DropDownItems.Add("Export BG & OBJ Palettes (.pal)...", null, (_, _) => ExportBothPalettesPal());
             viewportToolStrip.Items.Insert(addTrigIdx + 15, new ToolStripSeparator());
             viewportToolStrip.Items.Insert(addTrigIdx + 16, legacyBtn);
             viewportToolStrip.Items.Insert(addTrigIdx + 17, tiledBtn);
@@ -9755,6 +9759,92 @@ namespace Dragon_Radar
             catch (Exception ex)
             {
                 MessageBox.Show("Failed to import Smart PNG:\n" + ex.Message, "Smart PNG Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static string BuildJascPal(ROM rom, int paletteOffset)
+        {
+            var sb = new System.Text.StringBuilder("JASC-PAL\r\n0100\r\n256\r\n");
+            rom.PushPosition(paletteOffset);
+            try
+            {
+                for (int i = 0; i < 256; i++)
+                {
+                    int c = rom.ReadShort();
+                    int r = ((c & 0x1F) * 0x21) >> 2;
+                    int g = (((c >> 5) & 0x1F) * 0x21) >> 2;
+                    int b = (((c >> 10) & 0x1F) * 0x21) >> 2;
+                    sb.Append($"{r} {g} {b}\r\n");
+                }
+            }
+            finally
+            {
+                rom.PopPosition();
+            }
+            return sb.ToString();
+        }
+
+        private void ExportPalettePal(bool isObj)
+        {
+            if (_rom == null || _game == null)
+            {
+                MessageBox.Show("Open a ROM first.", "Export Palette (.pal)");
+                return;
+            }
+            int offset = isObj ? _game.Config.OBJPaletteOffset : _game.Config.BGPaletteOffset;
+            string kind = isObj ? "OBJ" : "BG";
+            if (offset <= 0)
+            {
+                MessageBox.Show($"{kind} palette offset is not configured for this ROM.", "Export Palette (.pal)");
+                return;
+            }
+            using var dlg = new SaveFileDialog
+            {
+                Title = $"Export {kind} Palette (.pal)",
+                Filter = "JASC Palette (*.pal)|*.pal",
+                FileName = isObj ? "obj_palette.pal" : "bg_palette.pal",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                File.WriteAllText(dlg.FileName, BuildJascPal(_rom, offset));
+                statusLabel.Text = $"Exported {kind} palette to {Path.GetFileName(dlg.FileName)}.";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Failed to export {kind} palette:\n" + ex.Message, "Export Palette Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ExportBothPalettesPal()
+        {
+            if (_rom == null || _game == null)
+            {
+                MessageBox.Show("Open a ROM first.", "Export Palettes (.pal)");
+                return;
+            }
+            if (_game.Config.BGPaletteOffset <= 0 || _game.Config.OBJPaletteOffset <= 0)
+            {
+                MessageBox.Show("BG or OBJ palette offset is not configured for this ROM.", "Export Palettes (.pal)");
+                return;
+            }
+            using var dlg = new FolderBrowserDialog
+            {
+                Description = "Select folder to export bg_palette.pal and obj_palette.pal",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            try
+            {
+                string bgPath = Path.Combine(dlg.SelectedPath, "bg_palette.pal");
+                string objPath = Path.Combine(dlg.SelectedPath, "obj_palette.pal");
+                File.WriteAllText(bgPath, BuildJascPal(_rom, _game.Config.BGPaletteOffset));
+                File.WriteAllText(objPath, BuildJascPal(_rom, _game.Config.OBJPaletteOffset));
+                statusLabel.Text = $"Exported bg_palette.pal and obj_palette.pal to {dlg.SelectedPath}.";
+                MessageBox.Show($"Exported:\n- {bgPath}\n- {objPath}", "Export Palettes Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to export palettes:\n" + ex.Message, "Export Palettes Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
