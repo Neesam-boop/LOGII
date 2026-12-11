@@ -56,7 +56,7 @@ namespace Legacy
         private readonly List<Step> _steps;
         private readonly bool _rawScript;
 
-        private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed };
+        private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 26 };
         private readonly Scintilla _script = new() { Dock = DockStyle.Fill };
         private readonly TabControl _scriptTabs = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly VisualScriptBuilder _visualBuilder = new() { Dock = DockStyle.Fill };
@@ -85,6 +85,24 @@ namespace Legacy
         private readonly int _layoutOffset;
         private readonly Button _unlockScriptBtn = new() { Text = "Unlock Editing", AutoSize = true, Dock = DockStyle.Left, Visible = false };
         private readonly Dictionary<byte, (Bitmap? Image, string What)> _portraits = [];
+        private Bitmap? _fallbackMsgIcon;
+
+        // Inline following-message cards shown directly underneath a selected Script step
+        private readonly Panel _scriptEditorContainer = new() { Dock = DockStyle.Fill, Visible = false };
+        private readonly Splitter _followingSplitter = new() { Dock = DockStyle.Bottom, Height = 5, BackColor = SystemColors.ControlDark, Visible = false };
+        private readonly Panel _followingHolder = new() { Dock = DockStyle.Bottom, Height = 265, Visible = false, BorderStyle = BorderStyle.FixedSingle };
+        private readonly Label _followingTitle = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = Color.FromArgb(30, 58, 95) };
+        private readonly Button _followingToggleBtn = new() { Text = "Collapse", AutoSize = true, Dock = DockStyle.Right, Margin = new Padding(4, 2, 0, 2) };
+        private readonly Button _followingAddBtn = new() { Text = "+ Message Here", AutoSize = true, Dock = DockStyle.Right, Margin = new Padding(4, 2, 4, 2) };
+        private readonly Panel _followingList = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(8) };
+        private bool _followingCollapsed;
+
+        // Full Sequence Flow view (displays Script -> Message -> Script -> Message... together in order)
+        private readonly Panel _rightModeBar = new() { Dock = DockStyle.Top, Height = 32, BackColor = Color.FromArgb(238, 242, 248), Padding = new Padding(6, 4, 6, 4) };
+        private readonly Button _stepViewBtn = new() { Text = "Step Editor", AutoSize = true, Dock = DockStyle.Left };
+        private readonly Button _flowViewBtn = new() { Text = "Sequence Flow (All Steps)", AutoSize = true, Dock = DockStyle.Left };
+        private readonly Panel _sequenceFlowPanel = new() { Dock = DockStyle.Fill, AutoScroll = true, Visible = false, BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
+        private bool _flowViewActive;
 
         private Step? _shown;
         private int _lastSelected = -1;
@@ -295,10 +313,48 @@ namespace Legacy
                 if (_scriptTabs.SelectedIndex == 0)
                     _visualBuilder.LoadFromCode(_script.Text, _romForPreview, _shown.ScriptReadOnly, _layoutOffset);
             };
-            right.Controls.Add(_scriptTabs);
+            _scriptTabs.Visible = true; // visibility controlled by _scriptEditorContainer
+            var followingHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(232, 239, 248), Padding = new Padding(8, 3, 6, 3) };
+            followingHeader.Controls.Add(_followingTitle);
+            followingHeader.Controls.Add(_followingAddBtn);
+            followingHeader.Controls.Add(_followingToggleBtn);
+            _followingHolder.Controls.Add(_followingList);
+            _followingHolder.Controls.Add(followingHeader);
+            _followingToggleBtn.Click += (_, _) =>
+            {
+                _followingCollapsed = !_followingCollapsed;
+                _followingList.Visible = !_followingCollapsed;
+                _followingHolder.Height = _followingCollapsed ? 32 : 265;
+                _followingToggleBtn.Text = _followingCollapsed ? "Expand" : "Collapse";
+            };
+            _followingAddBtn.Click += (_, _) => AddMessageAfterCurrentScript();
+
+            _scriptEditorContainer.Controls.Add(_scriptTabs);
+            _scriptEditorContainer.Controls.Add(_followingSplitter);
+            _scriptEditorContainer.Controls.Add(_followingHolder);
+
+            var flowHint = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = "View & edit every Script and its following Message steps together in order.",
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.DimGray,
+                Padding = new Padding(10, 0, 0, 0),
+            };
+            _rightModeBar.Controls.Add(flowHint);
+            _rightModeBar.Controls.Add(_flowViewBtn);
+            _rightModeBar.Controls.Add(_stepViewBtn);
+            _rightModeBar.Visible = !rawScript;
+            _stepViewBtn.Click += (_, _) => SetFlowView(false);
+            _flowViewBtn.Click += (_, _) => SetFlowView(true);
+            UpdateModeButtons();
+
+            right.Controls.Add(_scriptEditorContainer);
             right.Controls.Add(_messagePanel);
             right.Controls.Add(_jumpPanel);
             right.Controls.Add(_info);
+            right.Controls.Add(_sequenceFlowPanel);
+            if (!rawScript) right.Controls.Add(_rightModeBar);
 
             // ---- bottom bar ----
             var check = new Button { Text = "Compile check", Width = 110, Dock = DockStyle.Left };
@@ -389,10 +445,80 @@ namespace Legacy
             {
                 if (e.Index < 0 || e.Index >= _list.Items.Count) return;
                 e.DrawBackground();
+                if (e.Index >= _steps.Count) return;
+
+                var st = _steps[e.Index];
+                bool selected = (e.State & DrawItemState.Selected) != 0;
                 bool focused = _steps.Any(s => s.Highlighted);
-                bool dim = focused && e.Index < _steps.Count && !_steps[e.Index].Highlighted;
-                var color = (e.State & DrawItemState.Selected) != 0 ? SystemColors.HighlightText : dim ? Color.Silver : SystemColors.WindowText;
-                TextRenderer.DrawText(e.Graphics, _list.Items[e.Index].ToString(), e.Font, e.Bounds, color,
+                bool dim = focused && !st.Highlighted;
+                var g = e.Graphics;
+                var b = e.Bounds;
+
+                // Indent Message steps that follow a Script step so Script -> Message chains group visually.
+                bool isMsg = !st.IsScript && !st.IsEnd && st.RawEntry == null;
+                bool underScript = false;
+                if (isMsg)
+                {
+                    for (int k = e.Index - 1; k >= 0; k--)
+                    {
+                        if (_steps[k].IsEnd || _steps[k].RawEntry != null) break;
+                        if (_steps[k].IsScript) { underScript = true; break; }
+                    }
+                }
+
+                int x = b.Left + 4;
+                if (underScript)
+                {
+                    using var treePen = new Pen(selected ? Color.FromArgb(180, 220, 255) : Color.LightSteelBlue, 1);
+                    g.DrawLine(treePen, b.Left + 10, b.Top, b.Left + 10, b.Top + b.Height / 2);
+                    g.DrawLine(treePen, b.Left + 10, b.Top + b.Height / 2, b.Left + 17, b.Top + b.Height / 2);
+                    x += 14;
+                }
+
+                // Step index
+                string idxText = $"{e.Index}";
+                using var idxFont = new Font("Segoe UI", 8f, FontStyle.Bold);
+                var idxColor = selected ? SystemColors.HighlightText : dim ? Color.Silver : Color.DimGray;
+                TextRenderer.DrawText(g, idxText, idxFont, new Rectangle(x, b.Top, 24, b.Height), idxColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                x += 24;
+
+                // Type badge
+                string badge = st.IsEnd ? "END" : st.RawEntry != null ? "JUMP" : st.IsScript ? "SCRIPT" : "MSG";
+                Color badgeBg = st.IsEnd ? Color.FromArgb(130, 140, 152)
+                    : st.RawEntry != null ? Color.FromArgb(107, 70, 193)
+                    : st.IsScript ? Color.FromArgb(43, 108, 176)
+                    : Color.FromArgb(46, 125, 90);
+                if (dim) badgeBg = Color.FromArgb(180, badgeBg);
+                int badgeW = st.IsScript ? 44 : 36;
+                var badgeRect = new Rectangle(x, b.Top + (b.Height - 17) / 2, badgeW, 17);
+                using (var bgBrush = new SolidBrush(badgeBg)) g.FillRectangle(bgBrush, badgeRect);
+                using var badgeFont = new Font("Segoe UI", 7f, FontStyle.Bold);
+                TextRenderer.DrawText(g, badge, badgeFont, badgeRect, Color.White,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                x += badgeW + 5;
+
+                // Mini portrait icon for Message steps
+                if (isMsg)
+                {
+                    var iconRect = new Rectangle(x, b.Top + (b.Height - 20) / 2, 20, 20);
+                    var portrait = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    g.DrawImage(portrait, iconRect);
+                    x += 24;
+                }
+
+                // Summary text
+                string summary = st.IsEnd
+                    ? (st.NextTalk != null && _steps.Contains(st.NextTalk) ? $"end (next talk -> step {_steps.IndexOf(st.NextTalk)})" : "end")
+                    : st.RawEntry != null
+                        ? $"Jump -> 0x{0x08000000 | st.JumpTarget:X8}"
+                        : FirstLine(st.Text);
+                if (!st.IsEnd && st.Next != null && _steps.Contains(st.Next))
+                    summary += $"  (then step {_steps.IndexOf(st.Next)})";
+
+                var textColor = selected ? SystemColors.HighlightText : dim ? Color.Silver : SystemColors.WindowText;
+                TextRenderer.DrawText(g, summary, e.Font, new Rectangle(x, b.Top, Math.Max(10, b.Right - x - 4), b.Height), textColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 e.DrawFocusRectangle();
             };
@@ -508,9 +634,10 @@ namespace Legacy
             _list.EndUpdate();
             _loading = false;
 
-            if (_steps.Count == 0) { _shown = null; _scriptTabs.Visible = false; _messagePanel.Visible = false; return; }
+            if (_steps.Count == 0) { _shown = null; _scriptEditorContainer.Visible = false; _messagePanel.Visible = false; return; }
             _list.SelectedIndex = Math.Clamp(selectIndex, 0, _steps.Count - 1);
             if (_rawScript) ShowSelected(); // list is hidden but still drives selection
+            if (_flowViewActive) RebuildSequenceFlowPanel();
         }
 
         private void RefreshListLabels()
@@ -529,13 +656,14 @@ namespace Legacy
             if (_shown == null || _shown.IsLocked) return;
             if (_shown.IsScript)
             {
+                if (!_scriptEditorContainer.Visible) return;
                 // Only a real edit counts: the editor control may hand the same text back with different line endings,
                 // and "untouched" is what keeps a script's own bytes (see Step.TextUntouched).
                 static string Lines(string s) => s.Replace("\r\n", "\n");
                 if (!_shown.ScriptReadOnly && Lines(_script.Text) != Lines(_shown.Text)) _shown.Text = _script.Text;
                 return;
             }
-            if (_shown.RawEntry != null) return;
+            if (_shown.RawEntry != null || !_messagePanel.Visible) return;
             _shown.Text = _message.Text;
             if (!_shown.IsScript)
             {
@@ -563,10 +691,12 @@ namespace Legacy
 
             _loading = true;
             _shown = _steps[i];
-            _scriptTabs.Visible = _shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
-            _messagePanel.Visible = !_shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
-            _jumpPanel.Visible = _shown.RawEntry != null;
-            _info.Visible = _shown.IsEnd;
+            bool showStepPanels = !_flowViewActive;
+            bool isScript = _shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
+            _scriptEditorContainer.Visible = showStepPanels && isScript;
+            _messagePanel.Visible = showStepPanels && !_shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
+            _jumpPanel.Visible = showStepPanels && _shown.RawEntry != null;
+            _info.Visible = showStepPanels && _shown.IsEnd;
             if (_shown.IsEnd)
                 _info.Text = "End of a conversation.\r\n\r\nThe steps above run down to here and stop. Steps below belong to another conversation, " +
                              "started by a script's \"return N;\" (N = the number of its first step).\r\n\r\nThe table always finishes with one of these.";
@@ -582,6 +712,12 @@ namespace Legacy
                 _unlockScriptBtn.Visible = _shown.ScriptReadOnly;
                 if (_shown.ScriptReadOnly)
                     SetStatus("This script is read-only (some syntax may not round-trip). Click 'Unlock Editing' to edit anyway.", isError: true);
+                RebuildFollowingMessagesPanel(i);
+            }
+            else
+            {
+                _followingHolder.Visible = false;
+                _followingSplitter.Visible = false;
             }
             else
             {
@@ -600,6 +736,390 @@ namespace Legacy
             _loading = false;
             RefreshListLabelsQuiet();
             UpdatePreview();
+        }
+
+        private (Bitmap? Image, string What) GetPortrait(byte speaker)
+        {
+            if (_romForPreview == null) return (null, "No ROM");
+            if (_portraits.TryGetValue(speaker, out var cached)) return cached;
+            var img = DialogPreview.PortraitFor(_romForPreview, speaker, out string what);
+            cached = (img, what);
+            _portraits[speaker] = cached;
+            return cached;
+        }
+
+        private Bitmap GetFallbackMessageIcon()
+        {
+            if (_fallbackMsgIcon != null) return _fallbackMsgIcon;
+            var bmp = new Bitmap(48, 48);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(30, 42, 62));
+                using var bubble = new SolidBrush(Color.FromArgb(238, 244, 255));
+                g.FillRectangle(bubble, 8, 10, 32, 22);
+                g.FillPolygon(bubble, new[] { new Point(14, 32), new Point(22, 32), new Point(12, 40) });
+                using var linePen = new Pen(Color.FromArgb(70, 110, 170), 2);
+                g.DrawLine(linePen, 13, 17, 35, 17);
+                g.DrawLine(linePen, 13, 23, 29, 23);
+            }
+            _fallbackMsgIcon = bmp;
+            return bmp;
+        }
+
+        private void UpdateModeButtons()
+        {
+            _stepViewBtn.BackColor = !_flowViewActive ? Color.FromArgb(43, 108, 176) : SystemColors.Control;
+            _stepViewBtn.ForeColor = !_flowViewActive ? Color.White : SystemColors.ControlText;
+            _flowViewBtn.BackColor = _flowViewActive ? Color.FromArgb(43, 108, 176) : SystemColors.Control;
+            _flowViewBtn.ForeColor = _flowViewActive ? Color.White : SystemColors.ControlText;
+        }
+
+        private void SetFlowView(bool active)
+        {
+            if (_rawScript || _flowViewActive == active) return;
+            CommitShown();
+            _flowViewActive = active;
+            UpdateModeButtons();
+            _sequenceFlowPanel.Visible = active;
+            if (active)
+            {
+                _scriptEditorContainer.Visible = false;
+                _messagePanel.Visible = false;
+                _jumpPanel.Visible = false;
+                _info.Visible = false;
+                RebuildSequenceFlowPanel();
+            }
+            else
+            {
+                ShowSelected();
+            }
+        }
+
+        private void AddMessageAfterCurrentScript()
+        {
+            int idx = _list.SelectedIndex;
+            if (idx < 0 || idx >= _steps.Count || !_steps[idx].IsScript) return;
+            CommitShown();
+            var before = _steps.ToList();
+            int insertAt = idx + 1;
+            while (insertAt < _steps.Count && !_steps[insertAt].IsScript && !_steps[insertAt].IsEnd && _steps[insertAt].RawEntry == null)
+                insertAt++;
+            byte speaker = _steps.Take(insertAt).LastOrDefault(s => !s.IsScript && !s.IsLocked)?.Character ?? 0;
+            _steps.Insert(insertAt, new Step { IsScript = false, Character = speaker, Highlighted = _steps[idx].Highlighted });
+            RenumberReturns(before);
+            _shown = null;
+            RebuildList(idx);
+        }
+
+        private void RebuildFollowingMessagesPanel(int scriptIndex)
+        {
+            ClearChildControls(_followingList);
+            if (_rawScript || scriptIndex < 0 || scriptIndex >= _steps.Count || !_steps[scriptIndex].IsScript)
+            {
+                _followingHolder.Visible = false;
+                _followingSplitter.Visible = false;
+                return;
+            }
+
+            var msgIndices = new List<int>();
+            for (int j = scriptIndex + 1; j < _steps.Count; j++)
+            {
+                var s = _steps[j];
+                if (s.IsScript || s.IsEnd || s.RawEntry != null) break;
+                msgIndices.Add(j);
+            }
+
+            if (msgIndices.Count == 0)
+            {
+                _followingHolder.Visible = false;
+                _followingSplitter.Visible = false;
+                return;
+            }
+
+            _followingTitle.Text = $"Following Message Step{(msgIndices.Count == 1 ? "" : "s")} ({msgIndices.Count})";
+            _followingList.SuspendLayout();
+            for (int k = msgIndices.Count - 1; k >= 0; k--)
+                _followingList.Controls.Add(BuildInlineMessageCard(msgIndices[k], _steps[msgIndices[k]], indented: false));
+            _followingList.ResumeLayout();
+
+            _followingHolder.Height = _followingCollapsed ? 32 : 265;
+            _followingList.Visible = !_followingCollapsed;
+            _followingSplitter.Visible = true;
+            _followingHolder.Visible = true;
+        }
+
+        private void RebuildSequenceFlowPanel()
+        {
+            ClearChildControls(_sequenceFlowPanel);
+            _sequenceFlowPanel.SuspendLayout();
+            var cards = new List<Control>();
+            bool underScript = false;
+
+            for (int i = 0; i < _steps.Count; i++)
+            {
+                var st = _steps[i];
+                if (st.IsEnd)
+                {
+                    underScript = false;
+                    string endLbl = st.NextTalk != null && _steps.Contains(st.NextTalk)
+                        ? $"Step #{i} · End of conversation (next talk starts at step {_steps.IndexOf(st.NextTalk)})"
+                        : $"Step #{i} · End of conversation";
+                    cards.Add(new Label
+                    {
+                        Dock = DockStyle.Top,
+                        Height = 28,
+                        Text = $"────────  {endLbl}  ────────",
+                        TextAlign = ContentAlignment.MiddleCenter,
+                        ForeColor = Color.DimGray,
+                        Font = new Font("Segoe UI", 8.5f, FontStyle.Italic),
+                        Padding = new Padding(0, 2, 0, 6),
+                    });
+                }
+                else if (st.RawEntry != null)
+                {
+                    underScript = false;
+                    cards.Add(BuildJumpFlowCard(i, st));
+                }
+                else if (st.IsScript)
+                {
+                    underScript = true;
+                    cards.Add(BuildScriptFlowCard(i, st));
+                }
+                else
+                {
+                    cards.Add(BuildInlineMessageCard(i, st, indented: underScript));
+                }
+            }
+
+            for (int k = cards.Count - 1; k >= 0; k--)
+                _sequenceFlowPanel.Controls.Add(cards[k]);
+            _sequenceFlowPanel.ResumeLayout();
+        }
+
+        private Control BuildScriptFlowCard(int stepIndex, Step st)
+        {
+            var wrapper = new Panel { Dock = DockStyle.Top, Height = 94, Padding = new Padding(0, 0, 0, 6) };
+            var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
+
+            var header = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.FromArgb(224, 236, 252), Padding = new Padding(8, 3, 6, 3) };
+            var title = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = $"Step #{stepIndex} · Script",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(28, 72, 128),
+            };
+            var editBtn = new Button { Text = "Edit Script", AutoSize = true, Dock = DockStyle.Right };
+            editBtn.Click += (_, _) =>
+            {
+                _list.SelectedIndex = stepIndex;
+                SetFlowView(false);
+            };
+            header.Controls.Add(title);
+            header.Controls.Add(editBtn);
+
+            var lines = st.Text.Split(new[] { "
+", "
+" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0 && !l.StartsWith("//"))
+                .Take(3)
+                .ToArray();
+            var preview = new Label
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(8, 5, 8, 4),
+                Font = new Font("Consolas", 8.5f),
+                ForeColor = Color.FromArgb(40, 48, 60),
+                Text = lines.Length > 0 ? string.Join(Environment.NewLine, lines) : "(empty script)",
+            };
+
+            card.Controls.Add(preview);
+            card.Controls.Add(header);
+            wrapper.Controls.Add(card);
+            return wrapper;
+        }
+
+        private Control BuildJumpFlowCard(int stepIndex, Step st)
+        {
+            var wrapper = new Panel { Dock = DockStyle.Top, Height = 42, Padding = new Padding(0, 0, 0, 6) };
+            var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(248, 245, 255), Padding = new Padding(8, 4, 6, 4) };
+            var lbl = new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = $"Step #{stepIndex} · Mode 5 Jump -> 0x{0x08000000 | st.JumpTarget:X8}",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(90, 55, 160),
+            };
+            var openBtn = new Button { Text = "Open Jump", AutoSize = true, Dock = DockStyle.Right };
+            openBtn.Click += (_, _) =>
+            {
+                _list.SelectedIndex = stepIndex;
+                SetFlowView(false);
+            };
+            card.Controls.Add(lbl);
+            card.Controls.Add(openBtn);
+            wrapper.Controls.Add(card);
+            return wrapper;
+        }
+
+        private Control BuildInlineMessageCard(int stepIndex, Step st, bool indented)
+        {
+            int leftIndent = indented ? 26 : 0;
+            var wrapper = new Panel { Dock = DockStyle.Top, Height = 204, Padding = new Padding(leftIndent, 0, 0, 8) };
+            if (indented)
+            {
+                wrapper.Paint += (_, e) =>
+                {
+                    using var pen = new Pen(Color.FromArgb(165, 190, 222), 2);
+                    e.Graphics.DrawLine(pen, 12, 0, 12, wrapper.Height - 8);
+                    e.Graphics.DrawLine(pen, 12, 18, 24, 18);
+                };
+            }
+
+            var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White };
+            var header = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(241, 246, 253), Padding = new Padding(8, 3, 6, 3) };
+
+            string thenTxt = st.Next != null && _steps.Contains(st.Next) ? $"  (then step {_steps.IndexOf(st.Next)})" : "";
+            var title = new Label
+            {
+                AutoSize = false,
+                Width = 175,
+                Dock = DockStyle.Left,
+                Text = $"Step #{stepIndex} · Message{thenTxt}",
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(30, 96, 68),
+            };
+
+            var speakerCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 205,
+                Dock = DockStyle.Left,
+                Margin = new Padding(4, 1, 4, 1),
+            };
+            foreach (var item in _speakerCombo.Items)
+                speakerCombo.Items.Add(item);
+            if (st.Character < speakerCombo.Items.Count)
+                speakerCombo.SelectedIndex = st.Character;
+
+            var fullEditBtn = new Button { Text = "Full Editor", AutoSize = true, Dock = DockStyle.Right };
+            fullEditBtn.Click += (_, _) =>
+            {
+                _list.SelectedIndex = stepIndex;
+                if (_flowViewActive) SetFlowView(false);
+            };
+
+            header.Controls.Add(speakerCombo);
+            header.Controls.Add(title);
+            header.Controls.Add(fullEditBtn);
+
+            var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
+
+            // Left: portrait icon + speaker ID
+            var iconCol = new Panel { Dock = DockStyle.Left, Width = 64 };
+            var portraitBox = new PictureBox
+            {
+                Size = new Size(48, 48),
+                Location = new Point(6, 4),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(24, 32, 48),
+                Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon(),
+            };
+            var idLabel = new Label
+            {
+                Location = new Point(2, 56),
+                Size = new Size(58, 36),
+                TextAlign = ContentAlignment.TopCenter,
+                Font = new Font("Segoe UI", 7.5f),
+                ForeColor = Color.DimGray,
+                Text = $"ID {st.Character}
+{st.Position}",
+            };
+            iconCol.Controls.Add(portraitBox);
+            iconCol.Controls.Add(idLabel);
+
+            // Right: live 1x GBA dialogue box preview (240x160)
+            var previewCol = new Panel { Dock = DockStyle.Right, Width = 248, Padding = new Padding(6, 0, 0, 0) };
+            var miniPreview = new DialogPreviewControl(scale: 1) { Location = new Point(6, 0) };
+            void RefreshMiniPreview()
+            {
+                var p = GetPortrait(st.Character);
+                string sub = DialogPreview.PreviewSubstitutedText(st.Text, st.ArgScript);
+                miniPreview.SetContent(st.Character, st.Position, st.Center, sub, p.Image);
+            }
+            RefreshMiniPreview();
+            previewCol.Controls.Add(miniPreview);
+
+            // Center: actual editable message text
+            var msgBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Vertical,
+                AcceptsReturn = true,
+                Font = new Font("Consolas", 9.5f),
+                Text = st.Text,
+            };
+
+            bool cardUpdating = false;
+            msgBox.TextChanged += (_, _) =>
+            {
+                if (cardUpdating) return;
+                st.Text = msgBox.Text;
+                if (_shown == st && _messagePanel.Visible)
+                {
+                    _loading = true;
+                    _message.Text = st.Text;
+                    _loading = false;
+                    UpdatePreview();
+                }
+                RefreshMiniPreview();
+                RefreshListLabelsQuiet();
+            };
+
+            speakerCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (cardUpdating || speakerCombo.SelectedIndex < 0) return;
+                st.Character = (byte)speakerCombo.SelectedIndex;
+                portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
+                idLabel.Text = $"ID {st.Character}
+{st.Position}";
+                if (_shown == st && _messagePanel.Visible)
+                {
+                    _loading = true;
+                    _character.Value = st.Character;
+                    if (st.Character < _speakerCombo.Items.Count) _speakerCombo.SelectedIndex = st.Character;
+                    _loading = false;
+                    UpdatePreview();
+                }
+                RefreshMiniPreview();
+                RefreshListLabelsQuiet();
+            };
+
+            body.Controls.Add(msgBox);
+            body.Controls.Add(previewCol);
+            body.Controls.Add(iconCol);
+
+            card.Controls.Add(body);
+            card.Controls.Add(header);
+            wrapper.Controls.Add(card);
+            return wrapper;
+        }
+
+        private static void ClearChildControls(Control parent)
+        {
+            while (parent.Controls.Count > 0)
+            {
+                var c = parent.Controls[0];
+                parent.Controls.RemoveAt(0);
+                c.Dispose();
+            }
         }
 
         private string? FormatDialogueStepPreview(int stepIndex)

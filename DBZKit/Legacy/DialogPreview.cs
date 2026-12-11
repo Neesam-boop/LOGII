@@ -144,17 +144,18 @@ namespace Legacy
     /// <summary>A 240x160 GBA screen (drawn at 2x) with the dialogue box where the engine will put it.</summary>
     internal sealed class DialogPreviewControl : Control
     {
-        private const int Scale = 2;
+        private readonly int _scale;
         private byte _speaker;
         private BoxPosition _position;
         private bool _center;
         private string _text = "";
         private Image? _portrait;
 
-        public DialogPreviewControl()
+        public DialogPreviewControl(int scale = 2)
         {
+            _scale = Math.Clamp(scale, 1, 3);
             DoubleBuffered = true;
-            Size = new Size(240 * Scale, 160 * Scale);
+            Size = new Size(240 * _scale, 160 * _scale);
             BackColor = Color.Black;
         }
 
@@ -169,10 +170,11 @@ namespace Legacy
             var g = e.Graphics;
             g.Clear(Color.FromArgb(24, 40, 24)); // stand-in for the game screen
             using (var grid = new Pen(Color.FromArgb(40, 255, 255, 255)))
-                for (int y = 40; y < 160; y += 40) g.DrawLine(grid, 0, y * Scale, 240 * Scale, y * Scale);
-            using var faint = new Font("Segoe UI", 7f);
-            for (int y = 40; y <= 120; y += 40) g.DrawString($"Y {y}", faint, Brushes.DimGray, 2, y * Scale - 12);
-            g.DrawString("box Y and width are from the engine; box height and portrait placement are approximate", faint, Brushes.DimGray, 2, 160 * Scale - 14);
+                for (int y = 40; y < 160; y += 40) g.DrawLine(grid, 0, y * _scale, 240 * _scale, y * _scale);
+            using var faint = new Font("Segoe UI", _scale == 1 ? 6.5f : 7f);
+            for (int y = 40; y <= 120; y += 40) g.DrawString($"Y {y}", faint, Brushes.DimGray, 2, y * _scale - 12);
+            if (_scale > 1)
+                g.DrawString("box Y and width are from the engine; box height and portrait placement are approximate", faint, Brushes.DimGray, 2, 160 * _scale - 14);
 
             int width = DialogPreview.BoxWidth(_speaker);
             int? fixedY = DialogPreview.BoxY(_speaker, _position);
@@ -184,31 +186,33 @@ namespace Legacy
         {
             const int height = 36; // approximate -- the real height isn't verified
             int x = (240 - width) / 2;
-            var box = new Rectangle(x * Scale, y * Scale, width * Scale, height * Scale);
+            var box = new Rectangle(x * _scale, y * _scale, width * _scale, height * _scale);
             int alpha = ghostOnly ? 70 : faded ? 210 : 255;
 
             using (var fill = new SolidBrush(Color.FromArgb(alpha, 16, 24, 88))) g.FillRectangle(fill, box);
             bool style3 = DialogPreview.BoxStyle(_speaker) == 3;
             var borderColor = style3 ? Color.FromArgb(alpha, 245, 205, 80) : Color.FromArgb(alpha, 240, 240, 240);
-            using (var border = new Pen(borderColor, 2)) g.DrawRectangle(border, box);
+            using (var border = new Pen(borderColor, Math.Max(1, _scale))) g.DrawRectangle(border, box);
 
             if (!ghostOnly)
             {
-                int textLeft = box.Left + 6;
-                int textWidth = box.Width - 12;
+                int pad = _scale == 1 ? 3 : 6;
+                int textLeft = box.Left + pad;
+                int textWidth = box.Width - pad * 2;
                 if (_speaker != 0 && _portrait != null)
                 {
                     // 64x64 portrait inside the 224 px box; the side and exact anchor are approximate.
-                    var portrait = new Rectangle(box.Left + 4, box.Bottom - 64 * Scale + 4, 64 * Scale - 8, 64 * Scale - 8);
+                    int pPad = _scale == 1 ? 2 : 4;
+                    var portrait = new Rectangle(box.Left + pPad, box.Bottom - 64 * _scale + pPad, 64 * _scale - pPad * 2, 64 * _scale - pPad * 2);
                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
                     g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
                     g.DrawImage(_portrait, portrait);
-                    textLeft = portrait.Right + 6;
-                    textWidth = box.Right - textLeft - 6;
+                    textLeft = portrait.Right + pad;
+                    textWidth = box.Right - textLeft - pad;
                 }
-                else if (_speaker != 0) textLeft += 64 * Scale; // no portrait bitmap, but keep the text area where it would be
+                else if (_speaker != 0) textLeft += 64 * _scale; // no portrait bitmap, but keep the text area where it would be
 
-                using var font = new Font("Consolas", 8f * Scale * 0.62f, FontStyle.Bold);
+                using var font = new Font("Consolas", Math.Max(6.5f, 8f * _scale * 0.62f), FontStyle.Bold);
                 var format = new StringFormat { Alignment = _center ? StringAlignment.Center : StringAlignment.Near, LineAlignment = StringAlignment.Near };
                 g.DrawString(_text, font, Brushes.White, new RectangleF(textLeft, box.Top + 4, textWidth, box.Height - 6), format);
             }
