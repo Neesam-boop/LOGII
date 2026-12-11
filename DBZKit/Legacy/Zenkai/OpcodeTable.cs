@@ -168,7 +168,7 @@ namespace Legacy.Zenkai
             new(119, "GetActiveEntityContext", 0),
             new(120, "op_unk120", 2, "sub_800AD3E"),
             new(121, "SetEntityAnimationNoWait", 2, "sub_800A004"),
-            new(122, "DisableWorld", 1),
+            new(122, "DisableWorld", 0),
             new(123, "EnableWorld", 1),
             new(124, "ShowSprite", 3, "sub_800AEF0"),
             new(125, "PlayCredits", 0, "sub_800AF44"),

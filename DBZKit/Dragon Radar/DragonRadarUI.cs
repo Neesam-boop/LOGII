@@ -2896,8 +2896,12 @@ namespace Dragon_Radar
             viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomInButton);
             var legacyBtn = new ToolStripDropDownButton("Legacy Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Open Legacy script/dialogue editor inside Dragon Radar" };
             legacyBtn.DropDownOpening += (_, _) => PopulateLegacyToolbarMenu(legacyBtn);
+            var tiledBtn = new ToolStripDropDownButton("Tiled") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Export or import this map with Tiled (.tmx + .png + tileset)" };
+            tiledBtn.DropDownItems.Add("Export Map to Tiled (.tmx + .png)...", null, (_, _) => ExportCurrentMapToTiled());
+            tiledBtn.DropDownItems.Add("Import Map from Tiled (.tmx)...", null, (_, _) => ImportCurrentMapFromTiled());
             viewportToolStrip.Items.Insert(addTrigIdx + 15, new ToolStripSeparator());
             viewportToolStrip.Items.Insert(addTrigIdx + 16, legacyBtn);
+            viewportToolStrip.Items.Insert(addTrigIdx + 17, tiledBtn);
             UpdateMapScriptsMenu();
         }
 
@@ -9434,6 +9438,94 @@ namespace Dragon_Radar
         // The file the last save went to. Once a ROM has been saved, Ctrl+S overwrites that same file with no
         // dialog; "Save ROM As..." (Ctrl+Shift+S) always asks and changes the target.
         private string? _savedRomPath;
+
+        private void ExportCurrentMapToTiled()
+        {
+            if (_rom == null || _game == null || _currentEntry == null || _currentMapBitmap == null)
+            {
+                MessageBox.Show("Open a ROM and select a map first.", "Export to Tiled");
+                return;
+            }
+
+            string rawName = string.IsNullOrWhiteSpace(_currentEntry.Name) ? "Map" : _currentEntry.Name;
+            foreach (char c in Path.GetInvalidFileNameChars())
+                rawName = rawName.Replace(c, '_');
+            rawName = rawName.Replace(' ', '_');
+
+            using var dlg = new SaveFileDialog
+            {
+                Title = "Export Map to Tiled (.tmx + .png + tileset)",
+                Filter = "Tiled Map (*.tmx)|*.tmx",
+                FileName = $"Z{_currentEntry.Zone}_A{_currentEntry.Area}_v{_currentEntry.Variation}_{rawName}.tmx",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                var res = TiledMapIO.ExportToTiled(
+                    dlg.FileName,
+                    _rom,
+                    _game.Config,
+                    _currentMapOffset,
+                    _currentEntry,
+                    _currentMapBitmap,
+                    _collisionGrid,
+                    layer => GetTileEditor(layer));
+
+                statusLabel.Text = $"Exported Tiled map ({res.TileWidth}x{res.TileHeight} tiles, {res.LayerCount} BG layers) to {Path.GetFileName(res.TmxPath)}.";
+                MessageBox.Show(
+                    $"Exported to:\n" +
+                    $"- TMX: {Path.GetFileName(res.TmxPath)}\n" +
+                    $"- Map PNG: {Path.GetFileName(res.MapPngPath)}\n" +
+                    $"- Tileset PNG: {Path.GetFileName(res.TilesetPngPath)}\n\n" +
+                    $"Dimensions: {res.TileWidth}x{res.TileHeight} tiles ({res.LayerCount} BG layers + Collision).",
+                    "Export to Tiled Complete",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to export map to Tiled:\n" + ex.Message, "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ImportCurrentMapFromTiled()
+        {
+            if (_rom == null || _game == null || _currentEntry == null)
+            {
+                MessageBox.Show("Open a ROM and select a map first.", "Import from Tiled");
+                return;
+            }
+
+            using var dlg = new OpenFileDialog
+            {
+                Title = "Import Map from Tiled (.tmx)",
+                Filter = "Tiled Map (*.tmx)|*.tmx",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                var res = TiledMapIO.ImportFromTiled(
+                    dlg.FileName,
+                    layer => GetTileEditor(layer),
+                    (wx, wy, allowed) => SetCollisionAtWorld(wx, wy, allowed, record: false));
+
+                _dirty = true;
+                RerenderMapView();
+                statusLabel.Text = $"Imported Tiled map: {res.UpdatedLayers} BG layer(s), {res.UpdatedTiles} tile cell(s) updated (unsaved ROM).";
+                string notes = res.Notes.Count > 0 ? "\n\nNotes:\n- " + string.Join("\n- ", res.Notes) : "";
+                MessageBox.Show(
+                    $"Imported {res.UpdatedLayers} BG layer(s) ({res.UpdatedTiles} tile cells, {res.CollisionCellsUpdated} collision cells).{notes}\n\nRemember to save the ROM when ready.",
+                    "Import from Tiled Complete",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to import Tiled map:\n" + ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
 
         private void toolStrip_SaveROM_Click(object sender, EventArgs e) => SaveRom(promptForPath: _savedRomPath == null);
 
