@@ -4181,6 +4181,33 @@ namespace Dragon_Radar
                 return;
             }
 
+            if (vp.Kind == Legacy.VisualScriptPreviewKind.CollisionRect)
+            {
+                float x1 = vp.StartX ?? vp.TargetX;
+                float y1 = vp.StartY ?? vp.TargetY;
+                float x2 = vp.TargetX;
+                float y2 = vp.TargetY;
+                float left = MathF.Min(x1, x2);
+                float top = MathF.Min(y1, y2);
+                float w = MathF.Max(1f, MathF.Abs(x2 - x1));
+                float h = MathF.Max(1f, MathF.Abs(y2 - y1));
+
+                var rectColor = vp.Label == "RemoveRectFromMask2" ? Color.DeepSkyBlue : Color.OrangeRed;
+                using var fill = new SolidBrush(Color.FromArgb(90, rectColor));
+                using var darkPen = new Pen(Color.FromArgb(210, 0, 0, 0), 3f);
+                using var rectPen = new Pen(rectColor, 2f) { DashStyle = DashStyle.Dash };
+                using var ptBrush = new SolidBrush(rectColor);
+                g.FillRectangle(fill, left, top, w, h);
+                g.DrawRectangle(darkPen, left, top, w, h);
+                g.DrawRectangle(rectPen, left, top, w, h);
+                g.FillEllipse(ptBrush, x1 - 3, y1 - 3, 6, 6);
+                g.FillEllipse(ptBrush, x2 - 3, y2 - 3, 6, 6);
+
+                string shortName = vp.Label == "SetCollisionRect" ? "Collision Rect" : vp.Label;
+                DrawTag(g, $"{shortName} ({(int)x1}, {(int)y1}) - ({(int)x2}, {(int)y2})", left, Math.Max(0, top - 16), rectColor, mapW);
+                return;
+            }
+
             if (vp.Kind == Legacy.VisualScriptPreviewKind.CameraPan)
             {
                 var camColor = Color.FromArgb(255, 70, 220);

@@ -267,6 +267,9 @@ namespace Legacy.Zenkai
             ["FireBigBangAtChar"] = ["Char ID", "Frame"],
             ["PushCharPosition"] = ["Char ID"],
             ["SetCharPosition"] = ["Char ID", "X", "Y"],
+            ["SetCollisionRect"] = ["X1", "Y1", "X2", "Y2"],
+            ["RemoveRectFromMask2"] = ["X1", "Y1", "X2", "Y2"],
+            ["AddRectToMask2"] = ["X1", "Y1", "X2", "Y2"],
         };
 
         internal static readonly Dictionary<string, OpcodeInfo> NameMap = BuildNameMap();

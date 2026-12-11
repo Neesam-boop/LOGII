@@ -399,6 +399,10 @@ namespace Legacy
                     new VisualScriptStepPreview(
                         VisualScriptPreviewKind.WarpToMap, -1, cur.OpcodeName,
                         null, null, cur.Args[3], cur.Args[4], cur.Args[0], cur.Args[1], cur.Args[2]),
+                StepKind.CustomOpcode when cur.Args.Length >= 4 && cur.OpcodeName is "SetCollisionRect" or "AddRectToMask2" or "RemoveRectFromMask2" =>
+                    new VisualScriptStepPreview(
+                        VisualScriptPreviewKind.CollisionRect, -1, cur.OpcodeName,
+                        cur.Args[0], cur.Args[1], cur.Args[2], cur.Args[3]),
                 _ => null,
             };
 

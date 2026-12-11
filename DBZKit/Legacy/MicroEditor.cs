@@ -32,6 +32,7 @@ namespace Legacy
         SetPosition,
         CameraPan,
         WarpToMap,
+        CollisionRect,
     }
 
     public sealed record VisualScriptStepPreview(
