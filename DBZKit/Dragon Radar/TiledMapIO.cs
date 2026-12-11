@@ -194,9 +194,7 @@ namespace Dragon_Radar
                             new XElement("property", new XAttribute("name", "off_y"), new XAttribute("type", "int"), new XAttribute("value", editor.OffY))),
                         new XElement("data",
                             new XAttribute("encoding", "csv"),
-                            "
-" + csv + "
-")));
+                            "\n" + csv + "\n")));
                     exportedLayers++;
                 }
                 else
@@ -248,9 +246,7 @@ namespace Dragon_Radar
                     new XAttribute("visible", 0),
                     new XElement("data",
                         new XAttribute("encoding", "csv"),
-                        "
-" + colCsv + "
-")));
+                        "\n" + colCsv + "\n")));
             }
 
             mapEl.SetAttributeValue("nextlayerid", nextLayerId);
