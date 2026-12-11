@@ -458,26 +458,41 @@ namespace DrGero.Rendering
 
         // Animated tile sequences (map +0xC count, +0x10 pointer array) are uploaded at their own
         // vramOffset..vramOffset+frames-1 tile ids -- see MapRenderer.DrawTileset.
-        private static bool SlotIsInAnimatedRange(ROM rom, int mapOffset, int slot)
+        public static List<(int VramOffset, int Frames, int FirstStripPtr)> ReadAnimatedSequences(ROM rom, int mapOffset)
         {
+            var result = new List<(int, int, int)>();
+            if (mapOffset <= 0) return result;
+
             rom.PushPosition(mapOffset + 0xC);
             int sequenceCount = rom.ReadInt();
             int sequencePointer = rom.ReadPointer();
             rom.PopPosition();
-            if (sequenceCount <= 0 || sequencePointer == 0) return false;
+            if (sequenceCount <= 0 || sequencePointer == 0) return result;
 
             for (int i = 0; i < sequenceCount; i++)
             {
                 rom.PushPosition(sequencePointer + (i * 4));
                 int structPointer = rom.ReadPointer();
                 rom.PopPosition();
+                if (structPointer <= 0) continue;
 
                 rom.PushPosition(structPointer);
-                rom.ReadByte(); // strips
+                int strips = rom.ReadByte();
                 int frames = rom.ReadByte();
                 int vramOffset = rom.ReadShort();
+                int firstStripPtr = strips > 0 ? rom.ReadPointer() : 0;
                 rom.PopPosition();
 
+                if (frames > 0)
+                    result.Add((vramOffset, frames, firstStripPtr));
+            }
+            return result;
+        }
+
+        private static bool SlotIsInAnimatedRange(ROM rom, int mapOffset, int slot)
+        {
+            foreach (var (vramOffset, frames, _) in ReadAnimatedSequences(rom, mapOffset))
+            {
                 if (slot >= vramOffset && slot <= vramOffset + frames - 1) return true;
             }
             return false;

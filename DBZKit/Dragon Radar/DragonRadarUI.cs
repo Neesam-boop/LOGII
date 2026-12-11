@@ -175,7 +175,16 @@ namespace Dragon_Radar
         private Button _saveStampButton = null!, _deleteStampButton = null!;
         private ComboBox _savedStampsCombo = null!;
         private PictureBox _savedStampPreviewBox = null!;
-        private sealed record SavedTileStampCell(int Layer, int Cx, int Cy, int AtlasIndex, int Flags);
+        private sealed record SavedTileStampCell(
+            int Layer,
+            int Cx,
+            int Cy,
+            int AtlasIndex,
+            int Flags,
+            int RawSlot = -1,
+            int SourceMapOffset = 0,
+            int AnimStripPtr = 0,
+            int AnimFrameOffset = 0);
         private sealed record SavedTileStamp(string Name, int Cols, int Rows, List<SavedTileStampCell> Cells)
         {
             public string LayerSummary()
@@ -188,7 +197,17 @@ namespace Dragon_Radar
         private List<SavedTileStamp> _savedTileStamps = new();
         private bool _copyingTileStamp;
         private Point? _stampDragStart, _stampDragCurrent, _brushHover;
-        private sealed record TileStamp(int Cols, int Rows, Dictionary<(int Layer, int Cx, int Cy), (int AtlasIndex, int Flags)> Cells, Bitmap? Preview);
+        private readonly record struct StampCell(
+            int AtlasIndex,
+            int Flags,
+            int RawSlot = -1,
+            int SourceMapOffset = 0,
+            int AnimStripPtr = 0,
+            int AnimFrameOffset = 0)
+        {
+            public bool IsAnimated => AtlasIndex < 0 && RawSlot > 0;
+        }
+        private sealed record TileStamp(int Cols, int Rows, Dictionary<(int Layer, int Cx, int Cy), StampCell> Cells, Bitmap? Preview);
         private TileStamp? _copiedTileStamp;
 
         private bool _painting;                 // a click-and-hold stroke is in progress
@@ -5215,7 +5234,11 @@ namespace Dragon_Radar
             if (string.IsNullOrEmpty(name)) return;
 
             var cells = _copiedTileStamp.Cells
-                .Select(kv => new SavedTileStampCell(kv.Key.Layer, kv.Key.Cx, kv.Key.Cy, kv.Value.AtlasIndex, kv.Value.Flags))
+                .Select(kv => new SavedTileStampCell(
+                    kv.Key.Layer, kv.Key.Cx, kv.Key.Cy,
+                    kv.Value.AtlasIndex, kv.Value.Flags,
+                    kv.Value.RawSlot, kv.Value.SourceMapOffset,
+                    kv.Value.AnimStripPtr, kv.Value.AnimFrameOffset))
                 .ToList();
             _savedTileStamps.RemoveAll(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
             _savedTileStamps.Add(new SavedTileStamp(name, _copiedTileStamp.Cols, _copiedTileStamp.Rows, cells));
@@ -5230,9 +5253,9 @@ namespace Dragon_Radar
             _deleteStampButton.Enabled = _savedStampsCombo.SelectedItem is SavedTileStamp;
             if (_savedStampsCombo.SelectedItem is not SavedTileStamp saved) return;
 
-            var cells = new Dictionary<(int Layer, int Cx, int Cy), (int AtlasIndex, int Flags)>();
+            var cells = new Dictionary<(int Layer, int Cx, int Cy), StampCell>();
             foreach (var c in saved.Cells)
-                cells[(c.Layer, c.Cx, c.Cy)] = (c.AtlasIndex, c.Flags);
+                cells[(c.Layer, c.Cx, c.Cy)] = new StampCell(c.AtlasIndex, c.Flags, c.RawSlot, c.SourceMapOffset, c.AnimStripPtr, c.AnimFrameOffset);
 
             Bitmap? preview = null;
             if (_rom != null && _game != null)
@@ -5246,6 +5269,7 @@ namespace Dragon_Radar
                     pg.PixelOffsetMode = PixelOffsetMode.Half;
                     foreach (var kv in cells.OrderByDescending(k => k.Key.Layer))
                     {
+                        if (kv.Value.AtlasIndex < 0) continue;
                         var sheet = MapRenderer.GetTilesetImage(_rom, _game.Config, kv.Value.AtlasIndex, pal);
                         int local = kv.Value.AtlasIndex % 256;
                         var srcRect = new Rectangle((local % 16) * TileSize, (local / 16) * TileSize, TileSize, TileSize);
@@ -5286,7 +5310,8 @@ namespace Dragon_Radar
         {
             if (_rom == null || _currentMapOffset <= 0) return;
             int[] atlas = TilesetTable.ReadAtlasIndices(_rom, _currentMapOffset);
-            var cells = new Dictionary<(int Layer, int Cx, int Cy), (int AtlasIndex, int Flags)>();
+            var animSeqs = TilesetTable.ReadAnimatedSequences(_rom, _currentMapOffset);
+            var cells = new Dictionary<(int Layer, int Cx, int Cy), StampCell>();
 
             int stampMode = _stampModeCombo?.SelectedIndex ?? 0;
             int activeLayer = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
@@ -5304,15 +5329,37 @@ namespace Dragon_Radar
                         ushort? raw = editor.GetTile(worldX + cx * TileSize, worldY + cy * TileSize);
                         if (raw is not ushort entry) continue;
                         int slot = entry & 0x3FF;
-                        if (slot == 0 || slot >= atlas.Length) continue;
-                        cells[(layer, cx, cy)] = (atlas[slot], entry & ~0x3FF);
+                        if (slot == 0) continue;
+                        int flags = entry & ~0x3FF;
+
+                        if (slot < atlas.Length)
+                        {
+                            cells[(layer, cx, cy)] = new StampCell(atlas[slot], flags);
+                        }
+                        else
+                        {
+                            foreach (var seq in animSeqs)
+                            {
+                                if (slot >= seq.VramOffset && slot < seq.VramOffset + seq.Frames)
+                                {
+                                    cells[(layer, cx, cy)] = new StampCell(
+                                        AtlasIndex: -1,
+                                        Flags: flags,
+                                        RawSlot: slot,
+                                        SourceMapOffset: _currentMapOffset,
+                                        AnimStripPtr: seq.FirstStripPtr,
+                                        AnimFrameOffset: slot - seq.VramOffset);
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             if (cells.Count == 0)
             {
-                statusLabel.Text = "No static tiles found in that rectangle.";
+                statusLabel.Text = "No static or animated tiles found in that rectangle.";
                 return;
             }
 
@@ -5335,7 +5382,9 @@ namespace Dragon_Radar
             _pasteTileStampCheck.Enabled = true;
             _saveStampButton.Enabled = true;
             _pasteTileStampCheck.Checked = true;
-            statusLabel.Text = $"Copied {cols}x{rows} tile stamp ({cells.Count} layer tiles) -- click on any map to paste (Esc to stop).";
+            int animCount = cells.Values.Count(c => c.IsAnimated);
+            string animNote = animCount > 0 ? $", {animCount} animated" : "";
+            statusLabel.Text = $"Copied {cols}x{rows} tile stamp ({cells.Count} layer tiles{animNote}) -- click on any map to paste (Esc to stop).";
         }
 
         private void PasteTileStampAt(Point p)
@@ -5349,12 +5398,14 @@ namespace Dragon_Radar
 
             _currentStroke = new();
             var slotCache = new Dictionary<int, int>();
+            var targetAnimSeqs = TilesetTable.ReadAnimatedSequences(_rom, _currentMapOffset);
             int placed = 0;
+            int skippedAnim = 0;
 
             int stampMode = _stampModeCombo?.SelectedIndex ?? 0;
             int targetSingleLayer = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
 
-            IEnumerable<KeyValuePair<(int Layer, int Cx, int Cy), (int AtlasIndex, int Flags)>> toWrite;
+            IEnumerable<KeyValuePair<(int Layer, int Cx, int Cy), StampCell>> toWrite;
             if (stampMode == 0)
             {
                 toWrite = _copiedTileStamp.Cells;
@@ -5362,7 +5413,7 @@ namespace Dragon_Radar
             else
             {
                 // Flatten into targetSingleLayer: if multiple layers occupy (cx, cy), pick lowest layer index (topmost BG0 > BG1 > BG2 > BG3).
-                var flattened = new Dictionary<(int Layer, int Cx, int Cy), (int AtlasIndex, int Flags)>();
+                var flattened = new Dictionary<(int Layer, int Cx, int Cy), StampCell>();
                 foreach (var kv in _copiedTileStamp.Cells.OrderBy(k => k.Key.Layer))
                 {
                     var key = (targetSingleLayer, kv.Key.Cx, kv.Key.Cy);
@@ -5372,27 +5423,56 @@ namespace Dragon_Radar
                 toWrite = flattened;
             }
 
-            foreach (var ((layer, cx, cy), (atlasIndex, flags)) in toWrite)
+            foreach (var ((layer, cx, cy), cell) in toWrite)
             {
                 var editor = editors[layer];
                 if (editor == null) continue;
 
-                if (!slotCache.TryGetValue(atlasIndex, out int targetSlot))
+                int targetSlot = -1;
+                if (cell.IsAnimated)
                 {
-                    targetSlot = TilesetTable.EnsureAtlasTile(_rom, _currentMapOffset, atlasIndex);
-                    if (targetSlot < 0 || targetSlot > 0x3FF)
+                    if (_currentMapOffset == cell.SourceMapOffset && cell.RawSlot > 0 && cell.RawSlot <= 0x3FF)
                     {
-                        MessageBox.Show("This map's tileset is full (or overlaps animated tile slots), so not all tiles could be pasted.", "Paste tiles", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        break;
+                        targetSlot = cell.RawSlot;
                     }
-                    slotCache[atlasIndex] = targetSlot;
+                    else
+                    {
+                        foreach (var seq in targetAnimSeqs)
+                        {
+                            if (seq.FirstStripPtr == cell.AnimStripPtr &&
+                                cell.AnimFrameOffset >= 0 && cell.AnimFrameOffset < seq.Frames)
+                            {
+                                targetSlot = seq.VramOffset + cell.AnimFrameOffset;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (targetSlot <= 0 || targetSlot > 0x3FF)
+                    {
+                        skippedAnim++;
+                        continue;
+                    }
+                }
+                else
+                {
+                    if (!slotCache.TryGetValue(cell.AtlasIndex, out targetSlot))
+                    {
+                        targetSlot = TilesetTable.EnsureAtlasTile(_rom, _currentMapOffset, cell.AtlasIndex);
+                        if (targetSlot < 0 || targetSlot > 0x3FF)
+                        {
+                            MessageBox.Show("This map's tileset is full (or overlaps animated tile slots), so not all tiles could be pasted.", "Paste tiles", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            break;
+                        }
+                        slotCache[cell.AtlasIndex] = targetSlot;
+                    }
                 }
 
                 int wx = baseX + cx * TileSize;
                 int wy = baseY + cy * TileSize;
                 ushort? oldVal = editor.GetTile(wx, wy);
                 if (oldVal == null) continue;
-                ushort newVal = (ushort)(flags | targetSlot);
+                ushort newVal = (ushort)(cell.Flags | targetSlot);
                 if (editor.SetTile(wx, wy, newVal))
                 {
                     _currentStroke.Add(new PaintEdit(false, layer, wx, wy, oldVal.Value, newVal));
@@ -5408,7 +5488,13 @@ namespace Dragon_Radar
                 if (_tileSourceMap < 0) RefreshTilePaletteForLayer();
                 UpdateStatusLabel();
                 mapPictureBox.Invalidate();
-                statusLabel.Text = $"Pasted {placed} tile(s) at ({baseX}, {baseY}).";
+                statusLabel.Text = skippedAnim > 0
+                    ? $"Pasted {placed} tile(s) at ({baseX}, {baseY}); skipped {skippedAnim} animated tile(s) (this map lacks that animation sequence)."
+                    : $"Pasted {placed} tile(s) at ({baseX}, {baseY}).";
+            }
+            else if (skippedAnim > 0)
+            {
+                statusLabel.Text = $"Skipped {skippedAnim} animated tile(s) (this map lacks that animation sequence).";
             }
         }
 
