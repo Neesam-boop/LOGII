@@ -7968,8 +7968,8 @@ namespace Dragon_Radar
         {
             menuBtn.DropDownItems.Clear();
             bool open = _rom != null && _currentEntry != null;
-            var selScript = new ToolStripMenuItem("Edit Selected Script...", null, (_, _) => editScriptButton.PerformClick()) { Enabled = open && editScriptButton.Enabled };
-            var selDlg = new ToolStripMenuItem("Edit Selected Dialogue...", null, (_, _) => editDialogueButton.PerformClick()) { Enabled = open && editDialogueButton.Enabled };
+            var selScript = new ToolStripMenuItem("Edit Selected Script...", null, (_, _) => editScriptButton_Click(this, EventArgs.Empty)) { Enabled = open && editScriptButton.Enabled };
+            var selDlg = new ToolStripMenuItem("Edit Selected Dialogue...", null, (_, _) => editDialogueButton_Click(this, EventArgs.Empty)) { Enabled = open && editDialogueButton.Enabled };
             menuBtn.DropDownItems.Add(selScript);
             menuBtn.DropDownItems.Add(selDlg);
             menuBtn.DropDownItems.Add(new ToolStripSeparator());
@@ -8006,53 +8006,64 @@ namespace Dragon_Radar
             bool forceDialogue = System.Text.RegularExpressions.Regex.IsMatch(microArgs, @"(?:^|\s)--dialogue(?:\s|$)");
             string? focus = ParseArg(microArgs, "--focus");
 
-            var form = Legacy.MicroEditor.CreateEditorForm(
-                _rom,
-                kind,
-                field,
-                title,
-                _currentMapOffset,
-                condField,
-                forceDialogue,
-                focus,
-                onCommitted: () =>
+            try
+            {
+                var form = Legacy.MicroEditor.CreateEditorForm(
+                    _rom,
+                    kind,
+                    field,
+                    title,
+                    _currentMapOffset,
+                    condField,
+                    forceDialogue,
+                    focus,
+                    onCommitted: () =>
+                    {
+                        _dirty = true;
+                        RescanQuestsAndFlags();
+                        RefreshMapKeepingPending();
+                        statusLabel.Text = $"Saved Legacy script changes at {DateTime.Now:T} (unsaved ROM).";
+                    });
+                if (form == null) return;
+
+                if (_embeddedLegacyTab != null)
                 {
-                    _dirty = true;
-                    RescanQuestsAndFlags();
-                    RefreshMapKeepingPending();
-                    statusLabel.Text = $"Saved Legacy script changes at {DateTime.Now:T} (unsaved ROM).";
-                });
-            if (form == null) return;
+                    while (_embeddedLegacyTab.Controls.Count > 0)
+                        _embeddedLegacyTab.Controls[0].Dispose();
+                }
+                else
+                {
+                    _embeddedLegacyTab = new TabPage("Legacy Script") { Padding = new Padding(0) };
+                }
 
-            if (_embeddedLegacyTab != null)
-            {
-                foreach (Control c in _embeddedLegacyTab.Controls)
-                    c.Dispose();
-                _embeddedLegacyTab.Controls.Clear();
+                string tabLabel = title.Length > 28 ? title[..25] + "..." : title;
+                _embeddedLegacyTab.Text = $"Legacy: {tabLabel}";
+                form.TopLevel = false;
+                form.FormBorderStyle = FormBorderStyle.None;
+                form.MinimumSize = Size.Empty;
+                form.Dock = DockStyle.Fill;
+                form.FormClosed += (_, _) =>
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (_embeddedLegacyTab != null && mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
+                            mainViewTabControl.TabPages.Remove(_embeddedLegacyTab);
+                        mainViewTabControl.SelectedTab = mapViewerTabPage;
+                    });
+                };
+
+                _embeddedLegacyTab.Controls.Add(form);
+                if (!mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
+                    mainViewTabControl.TabPages.Add(_embeddedLegacyTab);
+                mainViewTabControl.SelectedTab = _embeddedLegacyTab;
+                form.Show();
+                statusLabel.Text = $"Opened '{title}' inside Dragon Radar.";
             }
-            else
+            catch (Exception ex)
             {
-                _embeddedLegacyTab = new TabPage("Legacy Script") { Padding = new Padding(0) };
+                MessageBox.Show($"Could not open Legacy Script editor:\r\n{ex.Message}\r\n\r\n{ex.StackTrace}",
+                    "Legacy Script Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-
-            string tabLabel = title.Length > 28 ? title[..25] + "..." : title;
-            _embeddedLegacyTab.Text = $"Legacy: {tabLabel}";
-            form.TopLevel = false;
-            form.FormBorderStyle = FormBorderStyle.None;
-            form.Dock = DockStyle.Fill;
-            form.FormClosed += (_, _) =>
-            {
-                if (_embeddedLegacyTab != null && mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
-                    mainViewTabControl.TabPages.Remove(_embeddedLegacyTab);
-                mainViewTabControl.SelectedTab = mapViewerTabPage;
-            };
-
-            _embeddedLegacyTab.Controls.Add(form);
-            if (!mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
-                mainViewTabControl.TabPages.Add(_embeddedLegacyTab);
-            mainViewTabControl.SelectedTab = _embeddedLegacyTab;
-            form.Show();
-            statusLabel.Text = $"Opened '{title}' inside Dragon Radar.";
         }
 
         private async Task LaunchLegacyForSelectedEntity(string? microArgs = null)
