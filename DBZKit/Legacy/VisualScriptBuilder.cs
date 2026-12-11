@@ -80,6 +80,10 @@ namespace Legacy
             ElseBlock,
             EndIf,
             CustomOpcode,
+            MessageStep,
+            EndStep,
+            JumpStep,
+            RawScriptStep,
         }
 
         private sealed class VisualStep
@@ -90,6 +94,18 @@ namespace Legacy
             public string OpcodeName = "";
             public string TextArg = "";
             public int[] Args = Array.Empty<int>();
+            // Unified sequence fields
+            public byte MsgCharacter;
+            public string MsgText = "";
+            public BoxPosition MsgPosition;
+            public bool MsgCenter;
+            public byte[]? MsgArgScript;
+            public byte[]? RawEntry;
+            public int JumpTarget;
+            public uint EndRaw;
+            public byte[]? OriginalBytes;
+            public string BaselineText = "";
+            public bool ScriptReadOnly;
         }
 
         private static readonly NamedId[] Poses =
@@ -194,6 +210,12 @@ namespace Legacy
         private readonly List<VisualStep> _steps = new();
         private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false };
         private readonly Panel _editorHost = new() { Dock = DockStyle.Bottom, Height = 126, Padding = new Padding(4), BorderStyle = BorderStyle.FixedSingle };
+        private ComboBox? _cmdCombo;
+        private List<(string Label, Func<VisualStep> Factory)>? _cmdFactories;
+        private bool _unifiedMode;
+        private byte[]? _romBytesCache;
+        private readonly Dictionary<byte, (Bitmap? Image, string What)> _msgPortraits = [];
+        private Bitmap? _msgFallbackIcon;
         private readonly Label _banner = new() { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6, 4, 6, 4), ForeColor = Color.DarkGoldenrod, Visible = false };
         private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 160 };
         private readonly List<Bitmap> _animFrames = new();
@@ -258,7 +280,9 @@ namespace Legacy
                 ("Other Opcode", () => new VisualStep { Kind = StepKind.CustomOpcode, OpcodeName = AllOpcodes[0].Name, Args = new int[Math.Max(0, AllOpcodes[0].Arity)] }),
             };
 
+            _cmdFactories = cmdFactories;
             var cmdCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 136, Margin = new Padding(2, 3, 3, 2) };
+            _cmdCombo = cmdCombo;
             foreach (var c in cmdFactories) cmdCombo.Items.Add(c.Label);
             cmdCombo.SelectedIndex = 0;
 
@@ -266,8 +290,10 @@ namespace Legacy
             addBtn.Click += (_, _) =>
             {
                 if (_readOnly || cmdCombo.SelectedIndex < 0) return;
-                _steps.Add(cmdFactories[cmdCombo.SelectedIndex].Factory());
-                RefreshList(_steps.Count - 1);
+                var newStep = cmdFactories[cmdCombo.SelectedIndex].Factory();
+                int insertAt = _list.SelectedIndex >= 0 && _list.SelectedIndex < _steps.Count ? _list.SelectedIndex + 1 : _steps.Count;
+                _steps.Insert(insertAt, newStep);
+                RefreshList(insertAt);
                 EmitCode();
             };
 
@@ -486,8 +512,19 @@ namespace Legacy
             StepKind.ElseBlock => "} Else {",
             StepKind.EndIf => "} End If",
             StepKind.CustomOpcode => $"{s.OpcodeName}({string.Join(", ", s.Args)})",
+            StepKind.MessageStep => DescribeMessageStep(s),
+            StepKind.EndStep => "End of conversation",
+            StepKind.JumpStep => $"Jump -> 0x{0x08000000 | s.JumpTarget:X8}",
+            StepKind.RawScriptStep => $"Script: {(s.TextArg ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith("//")) ?? "(code)"}",
             _ => s.Kind.ToString(),
         };
+
+        private string DescribeMessageStep(VisualStep s)
+        {
+            string first = (s.MsgText ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "(empty)";
+            if (first.Length > 26) first = first[..26] + "…";
+            return $"Message [{s.MsgCharacter}]: {first}";
+        }
 
         private void MoveStep(int delta)
         {
@@ -540,11 +577,13 @@ namespace Legacy
             CodeChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        public string GenerateCode()
+        public string GenerateCode() => GenerateCodeFor(_steps);
+
+        private string GenerateCodeFor(IEnumerable<VisualStep> steps)
         {
             var lines = new List<string>();
             int indent = 0;
-            foreach (var s in _steps)
+            foreach (var s in steps)
             {
                 if (s.Kind is StepKind.ElseBlock or StepKind.EndIf)
                     indent = Math.Max(0, indent - 1);
@@ -692,6 +731,157 @@ namespace Legacy
                 }
             }
             return string.Join("\r\n", lines);
+        }
+
+        public void LoadUnifiedSequence(List<PayloadEditorForm.Step> payloadSteps, byte[]? romBytes, int layoutOffset = 0)
+        {
+            _unifiedMode = true;
+            _romBytesCache = romBytes;
+            _editorHost.Height = 205;
+            if (_cmdFactories != null && _cmdCombo != null && !_cmdFactories.Any(c => c.Label == "Message"))
+            {
+                _cmdFactories.Insert(0, ("Message", () => new VisualStep { Kind = StepKind.MessageStep, MsgCharacter = 1 }));
+                _cmdFactories.Add(("End", () => new VisualStep { Kind = StepKind.EndStep }));
+                _cmdCombo.Items.Clear();
+                foreach (var c in _cmdFactories) _cmdCombo.Items.Add(c.Label);
+                _cmdCombo.SelectedIndex = 0;
+            }
+
+            var parsedUnified = new List<VisualStep>();
+            foreach (var st in payloadSteps)
+            {
+                if (st.IsEnd)
+                {
+                    parsedUnified.Add(new VisualStep { Kind = StepKind.EndStep, EndRaw = st.EndRaw });
+                }
+                else if (st.RawEntry != null)
+                {
+                    parsedUnified.Add(new VisualStep { Kind = StepKind.JumpStep, RawEntry = st.RawEntry, JumpTarget = st.JumpTarget });
+                }
+                else if (!st.IsScript)
+                {
+                    parsedUnified.Add(new VisualStep
+                    {
+                        Kind = StepKind.MessageStep,
+                        MsgCharacter = st.Character,
+                        MsgText = st.Text,
+                        MsgPosition = st.Position,
+                        MsgCenter = st.Center,
+                        MsgArgScript = st.ArgScript,
+                    });
+                }
+                else
+                {
+                    LoadFromCode(st.Text, romBytes, st.ScriptReadOnly, layoutOffset);
+                    if (HasUnparsedCode || st.ScriptReadOnly)
+                    {
+                        parsedUnified.Add(new VisualStep
+                        {
+                            Kind = StepKind.RawScriptStep,
+                            TextArg = st.Text,
+                            OriginalBytes = st.OriginalBytes,
+                            BaselineText = st.BaselineText,
+                            ScriptReadOnly = st.ScriptReadOnly,
+                        });
+                    }
+                    else
+                    {
+                        parsedUnified.AddRange(_steps.ToList());
+                    }
+                }
+            }
+
+            _readOnly = false;
+            _banner.Visible = false;
+            HasUnparsedCode = false;
+            _steps.Clear();
+            _steps.AddRange(parsedUnified);
+            RefreshList(_steps.Count > 0 ? 0 : -1);
+        }
+
+        public List<PayloadEditorForm.Step> ExportUnifiedSteps()
+        {
+            var result = new List<PayloadEditorForm.Step>();
+            var scriptBuf = new List<VisualStep>();
+
+            void FlushScript()
+            {
+                if (scriptBuf.Count == 0) return;
+                result.Add(new PayloadEditorForm.Step { IsScript = true, Text = GenerateCodeFor(scriptBuf) });
+                scriptBuf.Clear();
+            }
+
+            foreach (var s in _steps)
+            {
+                switch (s.Kind)
+                {
+                    case StepKind.MessageStep:
+                        FlushScript();
+                        result.Add(new PayloadEditorForm.Step
+                        {
+                            IsScript = false,
+                            Character = s.MsgCharacter,
+                            Text = s.MsgText,
+                            Position = s.MsgPosition,
+                            Center = s.MsgCenter,
+                            ArgScript = s.MsgArgScript,
+                        });
+                        break;
+                    case StepKind.EndStep:
+                        FlushScript();
+                        result.Add(new PayloadEditorForm.Step { IsEnd = true, EndRaw = s.EndRaw });
+                        break;
+                    case StepKind.JumpStep:
+                        FlushScript();
+                        result.Add(new PayloadEditorForm.Step { RawEntry = s.RawEntry, JumpTarget = s.JumpTarget });
+                        break;
+                    case StepKind.RawScriptStep:
+                        FlushScript();
+                        result.Add(new PayloadEditorForm.Step
+                        {
+                            IsScript = true,
+                            Text = s.TextArg,
+                            OriginalBytes = s.OriginalBytes,
+                            BaselineText = s.BaselineText,
+                            ScriptReadOnly = s.ScriptReadOnly,
+                        });
+                        break;
+                    default:
+                        scriptBuf.Add(s);
+                        break;
+                }
+            }
+            FlushScript();
+            return result;
+        }
+
+        private (Bitmap? Image, string What) GetMsgPortrait(byte speaker)
+        {
+            if (_romBytesCache == null) return (null, "No ROM");
+            if (_msgPortraits.TryGetValue(speaker, out var cached)) return cached;
+            var img = DialogPreview.PortraitFor(_romBytesCache, speaker, out string what);
+            cached = (img, what);
+            _msgPortraits[speaker] = cached;
+            return cached;
+        }
+
+        private Bitmap GetMsgFallbackIcon()
+        {
+            if (_msgFallbackIcon != null) return _msgFallbackIcon;
+            var bmp = new Bitmap(48, 48);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(30, 42, 62));
+                using var bubble = new SolidBrush(Color.FromArgb(238, 244, 255));
+                g.FillRectangle(bubble, 8, 10, 32, 22);
+                g.FillPolygon(bubble, new[] { new Point(14, 32), new Point(22, 32), new Point(12, 40) });
+                using var linePen = new Pen(Color.FromArgb(70, 110, 170), 2);
+                g.DrawLine(linePen, 13, 17, 35, 17);
+                g.DrawLine(linePen, 13, 23, 29, 23);
+            }
+            _msgFallbackIcon = bmp;
+            return bmp;
         }
 
         public void LoadFromCode(string code, byte[]? romBytes, bool readOnly, int layoutOffset = 0)
@@ -1189,6 +1379,142 @@ namespace Legacy
 
             switch (s.Kind)
             {
+                case StepKind.MessageStep:
+                    {
+                        var titleLbl = new Label
+                        {
+                            Text = $"Message – Step {idx + 1}",
+                            AutoSize = true,
+                            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                            ForeColor = Color.FromArgb(26, 92, 64),
+                            Margin = new Padding(0, 0, 0, 3),
+                        };
+                        flow.Controls.Add(titleLbl);
+
+                        var topRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 3) };
+                        var iconBox = new PictureBox
+                        {
+                            Size = new Size(44, 44),
+                            SizeMode = PictureBoxSizeMode.Zoom,
+                            BorderStyle = BorderStyle.FixedSingle,
+                            BackColor = Color.FromArgb(24, 32, 48),
+                            Image = GetMsgPortrait(s.MsgCharacter).Image ?? GetMsgFallbackIcon(),
+                            Margin = new Padding(0, 0, 6, 0),
+                        };
+                        var rightCol = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+
+                        var spkCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, Margin = new Padding(0, 0, 0, 3) };
+                        for (int sid = 0; sid <= 114; sid++)
+                            spkCombo.Items.Add(DialogPreview.SpeakerLabel(_romBytesCache, (byte)sid));
+                        if (s.MsgCharacter < spkCombo.Items.Count) spkCombo.SelectedIndex = s.MsgCharacter;
+
+                        var posRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+                        var posCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 132, Margin = new Padding(0, 0, 6, 0) };
+                        posCombo.Items.AddRange(new object[] { "Auto (engine)", "Top (Y 40)", "Middle (Y 80)", "Bottom (Y 120)" });
+                        posCombo.SelectedIndex = Math.Clamp((int)s.MsgPosition, 0, 3);
+                        var centerChk = new CheckBox { Text = "Centre (^)", AutoSize = true, Checked = s.MsgCenter, Margin = new Padding(0, 3, 0, 0) };
+                        posRow.Controls.Add(posCombo);
+                        posRow.Controls.Add(centerChk);
+
+                        rightCol.Controls.Add(spkCombo);
+                        rightCol.Controls.Add(posRow);
+                        topRow.Controls.Add(iconBox);
+                        topRow.Controls.Add(rightCol);
+                        flow.Controls.Add(topRow);
+
+                        // Show preceding Audio SFX ID and Play Animation from commands directly above this Message
+                        var ctxParts = new List<string>();
+                        for (int k = idx - 1; k >= 0; k--)
+                        {
+                            var prev = _steps[k];
+                            if (prev.Kind is StepKind.MessageStep or StepKind.EndStep or StepKind.JumpStep) break;
+                            if (prev.Kind == StepKind.PlayAudio) ctxParts.Insert(0, $"Audio SFX ID: {prev.A}");
+                            else if (prev.Kind == StepKind.PlaySfxChar) ctxParts.Insert(0, $"Char {prev.A} SFX ID: {prev.B}");
+                            else if (prev.Kind == StepKind.PlayAnimation) ctxParts.Insert(0, $"Play Anim: {CharName(prev.A)} ({PoseName(prev.B)})");
+                            else if (prev.Kind == StepKind.SetActiveNpc) ctxParts.Insert(0, $"Active Char: {CharName(prev.A)}");
+                        }
+                        string spkName = DialogPreview.SpeakerLabel(_romBytesCache, s.MsgCharacter);
+                        string detailsText = ctxParts.Count > 0
+                            ? $"Name: {spkName}  |  {string.Join("  ·  ", ctxParts.Take(3))}"
+                            : $"Name: {spkName}  |  Pos: {s.MsgPosition}" + (s.MsgCenter ? "  ·  Centred" : "");
+                        var detailsLbl = new Label
+                        {
+                            Text = detailsText,
+                            AutoSize = true,
+                            MaximumSize = new Size(340, 0),
+                            ForeColor = Color.FromArgb(64, 74, 88),
+                            Font = new Font("Segoe UI", 7.5f),
+                            Margin = new Padding(0, 0, 0, 3),
+                        };
+                        flow.Controls.Add(detailsLbl);
+
+                        var msgEdit = new TextBox
+                        {
+                            Multiline = true,
+                            ScrollBars = ScrollBars.Vertical,
+                            AcceptsReturn = true,
+                            Font = new Font("Consolas", 9.5f),
+                            Width = 336,
+                            Height = 74,
+                            Text = s.MsgText,
+                        };
+                        flow.Controls.Add(msgEdit);
+
+                        spkCombo.SelectedIndexChanged += (_, _) =>
+                        {
+                            if (spkCombo.SelectedIndex < 0) return;
+                            s.MsgCharacter = (byte)spkCombo.SelectedIndex;
+                            iconBox.Image = GetMsgPortrait(s.MsgCharacter).Image ?? GetMsgFallbackIcon();
+                            string newName = DialogPreview.SpeakerLabel(_romBytesCache, s.MsgCharacter);
+                            detailsLbl.Text = ctxParts.Count > 0
+                                ? $"Name: {newName}  |  {string.Join("  ·  ", ctxParts.Take(3))}"
+                                : $"Name: {newName}  |  Pos: {s.MsgPosition}" + (s.MsgCenter ? "  ·  Centred" : "");
+                            RefreshList(idx);
+                            EmitCode();
+                        };
+                        posCombo.SelectedIndexChanged += (_, _) =>
+                        {
+                            if (posCombo.SelectedIndex < 0) return;
+                            s.MsgPosition = (BoxPosition)posCombo.SelectedIndex;
+                            EmitCode();
+                        };
+                        centerChk.CheckedChanged += (_, _) =>
+                        {
+                            s.MsgCenter = centerChk.Checked;
+                            EmitCode();
+                        };
+                        msgEdit.TextChanged += (_, _) =>
+                        {
+                            s.MsgText = msgEdit.Text;
+                            RefreshList(idx);
+                            EmitCode();
+                        };
+                        break;
+                    }
+                case StepKind.EndStep:
+                    flow.Controls.Add(new Label { Text = "End of conversation — execution stops here.", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 6, 0, 0) });
+                    break;
+                case StepKind.JumpStep:
+                    flow.Controls.Add(new Label { Text = $"Mode 5 Jump to table 0x{0x08000000 | s.JumpTarget:X8}", AutoSize = true, ForeColor = Color.FromArgb(90, 55, 160), Margin = new Padding(0, 6, 0, 0) });
+                    break;
+                case StepKind.RawScriptStep:
+                    {
+                        flow.Controls.Add(new Label { Text = s.ScriptReadOnly ? "Raw Script (Read-Only):" : "Raw Script Code:", AutoSize = true, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 3) });
+                        var rawBox = new TextBox
+                        {
+                            Multiline = true,
+                            ScrollBars = ScrollBars.Vertical,
+                            AcceptsReturn = true,
+                            Font = new Font("Consolas", 9f),
+                            Width = 336,
+                            Height = 140,
+                            Text = s.TextArg,
+                            ReadOnly = s.ScriptReadOnly,
+                        };
+                        rawBox.TextChanged += (_, _) => { s.TextArg = rawBox.Text; RefreshList(idx); EmitCode(); };
+                        flow.Controls.Add(rawBox);
+                        break;
+                    }
                 case StepKind.PlayAnimation:
                     {
                         var pic = MakePreviewBox();

@@ -60,6 +60,7 @@ namespace Legacy
         private readonly Scintilla _script = new() { Dock = DockStyle.Fill };
         private readonly TabControl _scriptTabs = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly VisualScriptBuilder _visualBuilder = new() { Dock = DockStyle.Fill };
+        private readonly VisualScriptBuilder _unifiedBuilder = new() { Dock = DockStyle.Fill };
         private readonly TextBox _message = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, Font = new Font("Consolas", 10f) };
         private readonly NumericUpDown _character = new() { Minimum = 0, Maximum = 255, Width = 56 };
         private readonly ComboBox _speakerCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
@@ -389,28 +390,10 @@ namespace Legacy
             if (visualSequenceOnly)
             {
                 left.Visible = false;
-                _flowViewActive = true;
-                _sequenceFlowPanel.Visible = true;
-                _sequenceFlowPanel.Padding = new Padding(6);
-                if (!rawScript)
-                {
-                    var seqBar = new FlowLayoutPanel
-                    {
-                        Dock = DockStyle.Top,
-                        AutoSize = true,
-                        WrapContents = true,
-                        BackColor = Color.FromArgb(236, 241, 248),
-                        Padding = new Padding(4, 3, 4, 3),
-                    };
-                    var seqAddScript = new Button { Text = "+ Script", AutoSize = true };
-                    var seqAddMsg = new Button { Text = "+ Message", AutoSize = true };
-                    var seqAddEnd = new Button { Text = "+ End", AutoSize = true };
-                    seqAddScript.Click += (_, _) => AppendStepAtEnd(isScript: true);
-                    seqAddMsg.Click += (_, _) => AppendStepAtEnd(isScript: false);
-                    seqAddEnd.Click += (_, _) => AppendStepAtEnd(isScript: false, isEnd: true);
-                    seqBar.Controls.AddRange(new Control[] { seqAddScript, seqAddMsg, seqAddEnd });
-                    right.Controls.Add(seqBar);
-                }
+                _unifiedBuilder.ReturnKind = _visualBuilder.ReturnKind;
+                _unifiedBuilder.DescribeDialogueStep = FormatDialogueStepPreview;
+                right.Controls.Add(_unifiedBuilder);
+                _unifiedBuilder.BringToFront();
             }
             else if (!rawScript)
             {
@@ -619,6 +602,11 @@ namespace Legacy
             {
                 ZenkaiEditor.Configure(_script);
                 OpcodeUsage.Attach(_script, () => _romForPreview);
+                if (_visualSequenceOnly)
+                {
+                    _unifiedBuilder.LoadUnifiedSequence(_steps, _romForPreview, _layoutOffset);
+                    return;
+                }
                 // Focused on quest or idle: open on that kind's first line of text, so the portrait preview shows straight away.
                 int first = _steps.FindIndex(s => s.Highlighted && !s.IsScript && !s.IsLocked);
                 if (first < 0) first = _steps.FindIndex(s => s.Highlighted);
@@ -1535,7 +1523,16 @@ namespace Legacy
 
         private List<byte[]?>? TryCompileAll(bool showSuccess)
         {
-            CommitShown();
+            if (_visualSequenceOnly)
+            {
+                var exported = _unifiedBuilder.ExportUnifiedSteps();
+                _steps.Clear();
+                _steps.AddRange(exported);
+            }
+            else
+            {
+                CommitShown();
+            }
             if (_shown is { IsScript: false, IsEnd: false, RawEntry: null })
             {
                 string argSrc = _argScriptBox.Text.Trim();
