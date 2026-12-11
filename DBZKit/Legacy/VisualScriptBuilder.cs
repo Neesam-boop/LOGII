@@ -84,6 +84,7 @@ namespace Legacy
             EndStep,
             JumpStep,
             RawScriptStep,
+            RawStatement,
         }
 
         private sealed class VisualStep
@@ -613,6 +614,7 @@ namespace Legacy
             StepKind.ElseBlock => "} Else {",
             StepKind.EndIf => "} End If",
             StepKind.CustomOpcode => $"{s.OpcodeName}({string.Join(", ", s.Args)})",
+            StepKind.RawStatement => s.TextArg ?? "",
             StepKind.MessageStep => DescribeMessageStep(s),
             StepKind.EndStep => "End of conversation",
             StepKind.JumpStep => $"Jump -> 0x{0x08000000 | s.JumpTarget:X8}",
@@ -827,8 +829,18 @@ namespace Legacy
                     case StepKind.EndIf:
                         lines.Add($"{pad}}}");
                         break;
-                    case StepKind.CustomOpcode:
+                    case StepKind.RawStatement:
+                    var stmtBox = new TextBox { Width = 320, Text = s.TextArg ?? "", ReadOnly = _readOnly };
+                    stmtBox.TextChanged += (_, _) => { s.TextArg = stmtBox.Text; RefreshList(idx); EmitCode(); };
+                    AddRow("Statement:", stmtBox);
+                    break;
+
+                case StepKind.CustomOpcode:
                         lines.Add($"{pad}{s.OpcodeName}({string.Join(", ", s.Args)});");
+                        break;
+                    case StepKind.RawStatement:
+                        if (!string.IsNullOrWhiteSpace(s.TextArg))
+                            lines.Add($"{pad}{s.TextArg}");
                         break;
                 }
             }
@@ -1126,8 +1138,23 @@ namespace Legacy
                     continue;
                 }
 
+                if (Regex.IsMatch(line, @"^[A-Za-z_][A-Za-z0-9_]*\s*:$"))
+                {
+                    _steps.Add(new VisualStep { Kind = StepKind.RawStatement, TextArg = line });
+                    continue;
+                }
+
                 var callM = Regex.Match(line, @"^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*;$");
-                if (!callM.Success) { HasUnparsedCode = true; continue; }
+                if (!callM.Success)
+                {
+                    if (Regex.IsMatch(line, @"^[A-Za-z_][A-Za-z0-9_]*\s*\(.*\)\s*;$"))
+                    {
+                        _steps.Add(new VisualStep { Kind = StepKind.RawStatement, TextArg = line });
+                        continue;
+                    }
+                    HasUnparsedCode = true;
+                    continue;
+                }
 
                 string rawName = callM.Groups[1].Value;
                 string name = OpcodeTable.NameMap.TryGetValue(rawName, out var canonicalOp) ? canonicalOp.Name : rawName;
@@ -1136,7 +1163,11 @@ namespace Legacy
                 bool allInts = true;
                 for (int i = 0; i < argsRaw.Length; i++)
                     if (!int.TryParse(argsRaw[i], out args[i])) { allInts = false; break; }
-                if (!allInts) { HasUnparsedCode = true; continue; }
+                if (!allInts)
+                {
+                    _steps.Add(new VisualStep { Kind = StepKind.RawStatement, TextArg = line });
+                    continue;
+                }
 
                 VisualStep? parsed = (name, args.Length) switch
                 {
