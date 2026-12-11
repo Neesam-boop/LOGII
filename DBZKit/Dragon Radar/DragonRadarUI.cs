@@ -132,6 +132,7 @@ namespace Dragon_Radar
             KeyDown += DragonRadarUI_KeyDown;
 
             mapTreeView.KeyDown += MapTreeView_KeyDown;
+            BuildCompactMapTreePanel();
             BuildLevelGatePanel();
             BuildTriggerActivationPanel();
             BuildDecorVisiblePanel();
@@ -3960,16 +3961,82 @@ namespace Dragon_Radar
             }
         }
 
+        private TextBox? _mapSearchBox;
+
+        private void BuildCompactMapTreePanel()
+        {
+            if (mapTreeView.Parent is not Control host) return;
+            int idx = host.Controls.GetChildIndex(mapTreeView);
+            host.Controls.Remove(mapTreeView);
+
+            var panel = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 235,
+                Padding = new Padding(4),
+                BackColor = Color.FromArgb(246, 248, 251),
+            };
+
+            _mapSearchBox = new TextBox
+            {
+                Dock = DockStyle.Top,
+                PlaceholderText = "Search maps (name, Z2, A20)...",
+                Font = new Font("Segoe UI", 8.75f),
+                Margin = new Padding(0, 0, 0, 4),
+            };
+            _mapSearchBox.TextChanged += (_, _) => PopulateMapTree();
+
+            var spacer = new Panel { Dock = DockStyle.Top, Height = 4 };
+
+            mapTreeView.Dock = DockStyle.Fill;
+            mapTreeView.Font = new Font("Segoe UI", 8.75f);
+            mapTreeView.ItemHeight = 20;
+            mapTreeView.FullRowSelect = true;
+            mapTreeView.HideSelection = false;
+            mapTreeView.BorderStyle = BorderStyle.FixedSingle;
+
+            panel.Controls.Add(mapTreeView);
+            panel.Controls.Add(spacer);
+            panel.Controls.Add(_mapSearchBox);
+
+            var splitter = new Splitter
+            {
+                Dock = DockStyle.Left,
+                Width = 4,
+                BackColor = Color.FromArgb(228, 232, 238),
+                MinSize = 170,
+                MinExtra = 300,
+            };
+
+            host.Controls.Add(splitter);
+            host.Controls.Add(panel);
+            host.Controls.SetChildIndex(panel, Math.Min(idx, host.Controls.Count - 1));
+            host.Controls.SetChildIndex(splitter, Math.Max(0, host.Controls.GetChildIndex(panel) - 1));
+        }
+
         private void PopulateMapTree()
         {
             if (_game == null) return;
 
+            string query = _mapSearchBox?.Text.Trim() ?? "";
+            var entries = _game.MapEntries.Where(m => !(m.Zone == 0xFF && m.Area == 0xFF)); // deleted maps (tombstones) hidden
+            if (query.Length > 0)
+            {
+                entries = entries.Where(m =>
+                    $"Z{m.Zone}A{m.Area}v{m.Variation}".Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    $"Zone {m.Zone}".Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    $"Area {m.Area}".Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    (m.Name != null && m.Name.Contains(query, StringComparison.OrdinalIgnoreCase)));
+            }
+
             mapTreeView.BeginUpdate();
             mapTreeView.Nodes.Clear();
 
-            foreach (var zoneNode in MapTreeBuilder.Build(_game.MapEntries.Where(m => !(m.Zone == 0xFF && m.Area == 0xFF)))) // deleted maps (tombstones) hidden
+            foreach (var zoneNode in MapTreeBuilder.Build(entries))
             {
-                mapTreeView.Nodes.Add(BuildTreeNode(zoneNode));
+                var tv = BuildTreeNode(zoneNode);
+                if (query.Length > 0) tv.Expand();
+                mapTreeView.Nodes.Add(tv);
             }
 
             mapTreeView.EndUpdate();
