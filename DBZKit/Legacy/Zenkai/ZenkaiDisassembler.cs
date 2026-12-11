@@ -561,7 +561,7 @@ namespace Legacy.Zenkai
                     case 0x13: // JumpIfFalse
                     case 0x1C: // LoopOrJump
                         {
-                            sbyte delta = unchecked((sbyte)data[offset++]);
+                            byte delta = data[offset++];
                             int afterOperand = offset;
                             int target = op == 0x1C ? (afterOperand - delta) : (afterOperand + delta);
                             result.Add(new RawInsn(start, offset, "jump", new List<long>(), StepOpcode: op, JumpTarget: target, IsLoop: op == 0x1C));

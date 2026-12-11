@@ -150,10 +150,10 @@ namespace Legacy.Zenkai
                 int afterOperand = operandOffset + 1;
                 int delta = isLoop ? (afterOperand - targetOffset) : (targetOffset - afterOperand);
 
-                if (delta < sbyte.MinValue || delta > sbyte.MaxValue)
-                    throw new ZenkaiAssemblerException($"Label '{labelName}' is out of 1-signed-byte jump range (delta={delta})");
+                if (delta < 0 || delta > byte.MaxValue)
+                    throw new ZenkaiAssemblerException($"Label '{labelName}' is out of 1-byte jump range (delta={delta}, must be 0..255)");
 
-                bytes[operandOffset] = unchecked((byte)(sbyte)delta);
+                bytes[operandOffset] = (byte)delta;
             }
 
             // A trailing `return` already emitted its own END.
