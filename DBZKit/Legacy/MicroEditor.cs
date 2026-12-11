@@ -31,6 +31,7 @@ namespace Legacy
         FlyTo,
         SetPosition,
         CameraPan,
+        WarpToMap,
     }
 
     public sealed record VisualScriptStepPreview(
@@ -40,7 +41,10 @@ namespace Legacy
         float? StartX,
         float? StartY,
         float TargetX,
-        float TargetY);
+        float TargetY,
+        int Zone = 0,
+        int Area = 0,
+        int Variation = 1);
 
     public static class MicroEditor
     {

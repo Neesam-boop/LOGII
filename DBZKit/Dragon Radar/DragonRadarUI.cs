@@ -2478,6 +2478,7 @@ namespace Dragon_Radar
         private string? _loadedVisualScriptKey;
         private string? _activeVisualMicroArgs;
         private Legacy.VisualScriptStepPreview? _visualScriptStepPreview;
+        private bool _visualScriptPreviewNavigating;
         private bool _visualScriptCommitting;
 
         private void BuildVisualScriptTab()
@@ -2655,6 +2656,7 @@ namespace Dragon_Radar
         private void LoadSelectedIntoVisualScriptTab(bool forceReload = false)
         {
             if (_visualScriptContentHost == null || _visualScriptCommitting) return;
+            if (_visualScriptPreviewNavigating && !forceReload) return;
             if (_rom == null || _selectedIndex < 0 || _selectedIndex >= _currentEntities.Count)
             {
                 ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map — or use Script Edit above.");
@@ -2792,6 +2794,30 @@ namespace Dragon_Radar
                     onStepPreviewChanged: preview =>
                     {
                         _visualScriptStepPreview = preview;
+                        if (preview is { Kind: Legacy.VisualScriptPreviewKind.WarpToMap } && _game != null)
+                        {
+                            int targetVarIdx = preview.Variation > 0 ? preview.Variation - 1 : 0;
+                            bool sameMap = _currentEntry != null
+                                && _currentEntry.Zone == preview.Zone
+                                && _currentEntry.Area == preview.Area
+                                && _variantIndex == targetVarIdx;
+                            if (!sameMap)
+                            {
+                                _visualScriptPreviewNavigating = true;
+                                try
+                                {
+                                    GoToWarp(new WarpTarget(preview.Zone, preview.Area, preview.Variation, (int)preview.TargetX, (int)preview.TargetY));
+                                }
+                                finally
+                                {
+                                    _visualScriptPreviewNavigating = false;
+                                }
+                            }
+                            else
+                            {
+                                CenterMapOn((int)preview.TargetX, (int)preview.TargetY);
+                            }
+                        }
                         mapPictureBox.Invalidate();
                     });
 
@@ -4123,6 +4149,38 @@ namespace Dragon_Radar
 
             int mapW = _currentMapBitmap?.Width ?? 4096;
 
+            if (vp.Kind == Legacy.VisualScriptPreviewKind.WarpToMap)
+            {
+                if (_currentEntry == null || _currentEntry.Zone != vp.Zone || _currentEntry.Area != vp.Area)
+                    return;
+
+                float wx = vp.TargetX;
+                float wy = vp.TargetY;
+                int wtx = (int)wx / TileSize;
+                int wty = (int)wy / TileSize;
+                bool warpBlocked = IsBlockedTile(wtx, wty);
+                if (warpBlocked)
+                    DrawCollisionTileMark(g, wtx, wty);
+
+                var warpColor = warpBlocked ? Color.OrangeRed : Color.Gold;
+                using var darkPen = new Pen(Color.Black, 3f);
+                using var warpPen = new Pen(warpColor, 2f);
+                using var warpFill = new SolidBrush(warpColor);
+                var diamond = new[]
+                {
+                    new PointF(wx, wy - 8),
+                    new PointF(wx + 8, wy),
+                    new PointF(wx, wy + 8),
+                    new PointF(wx - 8, wy),
+                };
+                g.DrawPolygon(darkPen, diamond);
+                g.DrawPolygon(warpPen, diamond);
+                g.FillEllipse(warpFill, wx - 2.5f, wy - 2.5f, 5, 5);
+                string colSuffix = warpBlocked ? " [Collision]" : "";
+                DrawTag(g, $"Warp Z{vp.Zone} A{vp.Area} v{vp.Variation} ({(int)wx}, {(int)wy}){colSuffix}", wx + 10, wy - 10, warpColor, mapW);
+                return;
+            }
+
             if (vp.Kind == Legacy.VisualScriptPreviewKind.CameraPan)
             {
                 var camColor = Color.FromArgb(255, 70, 220);
@@ -4142,11 +4200,38 @@ namespace Dragon_Radar
                 return;
             }
 
+            bool IsBlockedTile(int tx, int ty)
+            {
+                if (_collisionGrid == null) return false;
+                if (tx < 0 || ty < 0 || tx >= _collisionGrid.GetLength(0) || ty >= _collisionGrid.GetLength(1))
+                    return false;
+                return !_collisionGrid[tx, ty];
+            }
+
+            static void DrawCollisionTileMark(Graphics gr, int tx, int ty)
+            {
+                int rx = tx * TileSize;
+                int ry = ty * TileSize;
+                using var fill = new SolidBrush(Color.FromArgb(145, 255, 45, 45));
+                using var border = new Pen(Color.Red, 1f);
+                using var cross = new Pen(Color.Yellow, 1f);
+                gr.FillRectangle(fill, rx, ry, TileSize, TileSize);
+                gr.DrawRectangle(border, rx, ry, TileSize, TileSize);
+                gr.DrawLine(cross, rx + 1, ry + 1, rx + TileSize - 1, ry + TileSize - 1);
+                gr.DrawLine(cross, rx + TileSize - 1, ry + 1, rx + 1, ry + TileSize - 1);
+            }
+
             if (vp.Kind == Legacy.VisualScriptPreviewKind.SpawnCharacter)
             {
                 float sx = vp.TargetX;
                 float sy = vp.TargetY;
-                var spawnColor = Color.DeepSkyBlue;
+                int stx = (int)sx / TileSize;
+                int sty = (int)sy / TileSize;
+                bool spawnBlocked = IsBlockedTile(stx, sty);
+                if (spawnBlocked)
+                    DrawCollisionTileMark(g, stx, sty);
+
+                var spawnColor = spawnBlocked ? Color.OrangeRed : Color.DeepSkyBlue;
                 Bitmap? icon = (_rom != null && _game != null && vp.CharId >= 0) ? CharacterIconReader.GetIcon(_rom, _game.Config, vp.CharId) : null;
                 if (icon != null)
                     g.DrawImage(icon, sx - icon.Width / 2f, sy - icon.Height / 2f, icon.Width, icon.Height);
@@ -4154,7 +4239,8 @@ namespace Dragon_Radar
                 using var ring = new Pen(spawnColor, 2f);
                 g.DrawEllipse(darkRing, sx - 8, sy - 8, 16, 16);
                 g.DrawEllipse(ring, sx - 8, sy - 8, 16, 16);
-                DrawTag(g, $"Spawn: {vp.Label} ({(int)sx}, {(int)sy})", sx + 10, sy - 14, spawnColor, mapW);
+                string colSuffix = spawnBlocked ? " [Collision]" : "";
+                DrawTag(g, $"Spawn: {vp.Label} ({(int)sx}, {(int)sy}){colSuffix}", sx + 10, sy - 14, spawnColor, mapW);
                 return;
             }
 
@@ -4185,6 +4271,46 @@ namespace Dragon_Radar
             }
 
             var to = new PointF(vp.TargetX, vp.TargetY);
+            int collisionHits = 0;
+            var markedTiles = new HashSet<(int tx, int ty)>();
+
+            if (vp.Kind != Legacy.VisualScriptPreviewKind.FlyTo && _collisionGrid != null)
+            {
+                if (vp.Kind == Legacy.VisualScriptPreviewKind.WalkTo && startPt is PointF pathFrom)
+                {
+                    float dx = to.X - pathFrom.X;
+                    float dy = to.Y - pathFrom.Y;
+                    float dist = MathF.Sqrt(dx * dx + dy * dy);
+                    int samples = Math.Max(1, (int)MathF.Ceiling(dist / (TileSize / 2f)));
+                    for (int i = 0; i <= samples; i++)
+                    {
+                        float t = i / (float)samples;
+                        int px = (int)MathF.Round(pathFrom.X + dx * t);
+                        int py = (int)MathF.Round(pathFrom.Y + dy * t);
+                        int tx = px / TileSize;
+                        int ty = py / TileSize;
+                        if (markedTiles.Add((tx, ty)) && IsBlockedTile(tx, ty))
+                        {
+                            DrawCollisionTileMark(g, tx, ty);
+                            collisionHits++;
+                        }
+                    }
+                }
+                else
+                {
+                    int ttx = (int)to.X / TileSize;
+                    int tty = (int)to.Y / TileSize;
+                    if (markedTiles.Add((ttx, tty)) && IsBlockedTile(ttx, tty))
+                    {
+                        DrawCollisionTileMark(g, ttx, tty);
+                        collisionHits++;
+                    }
+                }
+            }
+
+            if (collisionHits > 0 && vp.Kind == Legacy.VisualScriptPreviewKind.WalkTo)
+                destColor = Color.OrangeRed;
+
             if (startPt is PointF from)
             {
                 using var bgLine = new Pen(Color.FromArgb(190, 0, 0, 0), 4f);
@@ -4213,7 +4339,8 @@ namespace Dragon_Radar
             g.DrawEllipse(tDark, to.X - 6, to.Y - 6, 12, 12);
             g.DrawEllipse(tPen, to.X - 6, to.Y - 6, 12, 12);
             g.FillEllipse(tFill, to.X - 2.5f, to.Y - 2.5f, 5, 5);
-            DrawTag(g, $"{verb}: {vp.Label} ({(int)to.X}, {(int)to.Y})", to.X + 9, to.Y + 4, destColor, mapW);
+            string hitSuffix = collisionHits > 1 ? $" [Collision x{collisionHits}]" : (collisionHits == 1 ? " [Collision]" : "");
+            DrawTag(g, $"{verb}: {vp.Label} ({(int)to.X}, {(int)to.Y}){hitSuffix}", to.X + 9, to.Y + 4, destColor, mapW);
         }
 
         private void DrawScriptPreviewOverlay(Graphics g)

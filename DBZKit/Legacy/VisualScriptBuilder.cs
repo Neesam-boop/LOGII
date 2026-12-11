@@ -391,6 +391,14 @@ namespace Legacy
                     : new VisualScriptStepPreview(VisualScriptPreviewKind.SetPosition, cur.A, CharName(cur.A), null, null, cur.B, cur.C),
                 StepKind.Camera when cur.Flag => new VisualScriptStepPreview(
                     VisualScriptPreviewKind.CameraPan, -1, "Camera", null, null, cur.A, cur.B),
+                StepKind.WarpToMap => new VisualScriptStepPreview(
+                    VisualScriptPreviewKind.WarpToMap, -1,
+                    cur.Flag ? "Warp (With Spawns)" : "Warp (No Spawns)",
+                    null, null, cur.D, cur.E, cur.A, cur.B, cur.C),
+                StepKind.CustomOpcode when cur.Args.Length >= 5 && cur.OpcodeName is "WarpToMapWithSpawns" or "WarpToMapNoSpawns" or "LoadMapWithSpawns" or "LoadMapNoSpawns" =>
+                    new VisualScriptStepPreview(
+                        VisualScriptPreviewKind.WarpToMap, -1, cur.OpcodeName,
+                        null, null, cur.Args[3], cur.Args[4], cur.Args[0], cur.Args[1], cur.Args[2]),
                 _ => null,
             };
 
