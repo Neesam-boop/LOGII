@@ -693,6 +693,7 @@ namespace Legacy
             _shown = _steps[i];
             bool showStepPanels = !_flowViewActive;
             bool isScript = _shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
+            if (!isScript || !showStepPanels) { _followingHolder.Visible = false; _followingSplitter.Visible = false; }
             _scriptEditorContainer.Visible = showStepPanels && isScript;
             _messagePanel.Visible = showStepPanels && !_shown.IsScript && !_shown.IsEnd && _shown.RawEntry == null;
             _jumpPanel.Visible = showStepPanels && _shown.RawEntry != null;
@@ -713,11 +714,6 @@ namespace Legacy
                 if (_shown.ScriptReadOnly)
                     SetStatus("This script is read-only (some syntax may not round-trip). Click 'Unlock Editing' to edit anyway.", isError: true);
                 RebuildFollowingMessagesPanel(i);
-            }
-            else
-            {
-                _followingHolder.Visible = false;
-                _followingSplitter.Visible = false;
             }
             else
             {
@@ -920,9 +916,7 @@ namespace Legacy
             header.Controls.Add(title);
             header.Controls.Add(editBtn);
 
-            var lines = st.Text.Split(new[] { "
-", "
-" }, StringSplitOptions.RemoveEmptyEntries)
+            var lines = st.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(l => l.Trim())
                 .Where(l => l.Length > 0 && !l.StartsWith("//"))
                 .Take(3)
@@ -1038,8 +1032,7 @@ namespace Legacy
                 TextAlign = ContentAlignment.TopCenter,
                 Font = new Font("Segoe UI", 7.5f),
                 ForeColor = Color.DimGray,
-                Text = $"ID {st.Character}
-{st.Position}",
+                Text = $"ID {st.Character}\r\n{st.Position}",
             };
             iconCol.Controls.Add(portraitBox);
             iconCol.Controls.Add(idLabel);
@@ -1088,8 +1081,7 @@ namespace Legacy
                 if (cardUpdating || speakerCombo.SelectedIndex < 0) return;
                 st.Character = (byte)speakerCombo.SelectedIndex;
                 portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
-                idLabel.Text = $"ID {st.Character}
-{st.Position}";
+                idLabel.Text = $"ID {st.Character}\r\n{st.Position}";
                 if (_shown == st && _messagePanel.Visible)
                 {
                     _loading = true;
