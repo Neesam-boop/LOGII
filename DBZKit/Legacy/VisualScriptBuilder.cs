@@ -829,13 +829,7 @@ namespace Legacy
                     case StepKind.EndIf:
                         lines.Add($"{pad}}}");
                         break;
-                    case StepKind.RawStatement:
-                    var stmtBox = new TextBox { Width = 320, Text = s.TextArg ?? "", ReadOnly = _readOnly };
-                    stmtBox.TextChanged += (_, _) => { s.TextArg = stmtBox.Text; RefreshList(idx); EmitCode(); };
-                    AddRow("Statement:", stmtBox);
-                    break;
-
-                case StepKind.CustomOpcode:
+                    case StepKind.CustomOpcode:
                         lines.Add($"{pad}{s.OpcodeName}({string.Join(", ", s.Args)});");
                         break;
                     case StepKind.RawStatement:
@@ -2073,6 +2067,12 @@ namespace Legacy
 
                 case StepKind.EndIf:
                     AddRow("End If:", new Label { Text = "Closes the current 'If' or 'Else' block.", AutoSize = true, ForeColor = Color.DimGray });
+                    break;
+
+                case StepKind.RawStatement:
+                    var stmtBox = new TextBox { Width = 320, Text = s.TextArg ?? "", ReadOnly = _readOnly };
+                    stmtBox.TextChanged += (_, _) => { s.TextArg = stmtBox.Text; RefreshList(idx); EmitCode(); };
+                    AddRow("Statement:", stmtBox);
                     break;
 
                 case StepKind.CustomOpcode:
