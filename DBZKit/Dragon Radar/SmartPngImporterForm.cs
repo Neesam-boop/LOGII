@@ -35,6 +35,8 @@ namespace Dragon_Radar
         private CheckBox _livePreviewCheck = null!;
         private CheckBox _clearUnassignedCheck = null!;
         private CheckBox _replaceTilesetCheck = null!;
+        private CheckBox _clearOtherLayersCheck = null!;
+        private CheckBox _resizeMapCheck = null!;
         private ComboBox _zoomCombo = null!;
         private Panel _canvasPanel = null!;
         private BufferedCanvas _canvas = null!;
@@ -63,6 +65,8 @@ namespace Dragon_Radar
         public int[,] LayerAssignments => _assignments;
         public bool ClearUnassignedOnTouchedLayers => _clearUnassignedCheck.Checked;
         public bool ReplaceOldTileset => _replaceTilesetCheck.Checked;
+        public bool ClearOtherEditableLayers => _clearOtherLayersCheck.Checked;
+        public bool ResizeMapToPng => _resizeMapCheck.Checked;
 
         public SmartPngImporterForm(Bitmap initialBitmap, ROM rom, Game game, int mapOffset)
         {
@@ -217,23 +221,37 @@ namespace Dragon_Radar
             _canvas.MouseUp += Canvas_MouseUp;
             _canvasPanel.Controls.Add(_canvas);
 
-            var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 82, Padding = new Padding(10, 6, 10, 6) };
+            var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 104, Padding = new Padding(10, 6, 10, 6) };
             _statusLabel = new Label { Dock = DockStyle.Top, Height = 22, Text = "Drag on the image to assign 8x8 tile regions to BG0–BG3 (right-drag unassigns)." };
             _clearUnassignedCheck = new CheckBox
             {
-                Text = "Replace old map tiles on modified layers (clear unassigned cells)",
+                Text = "Replace old map tiles on modified layers",
                 AutoSize = true,
-                Location = new Point(10, 30),
+                Location = new Point(10, 28),
                 Checked = true,
             };
             _replaceTilesetCheck = new CheckBox
             {
-                Text = "Replace old tileset (free up to 1,023 VRAM slots for new tiles)",
+                Text = "Replace old tileset (free up to 1,023 VRAM slots)",
                 AutoSize = true,
-                Location = new Point(10, 54),
+                Location = new Point(10, 52),
                 Checked = true,
             };
             _replaceTilesetCheck.CheckedChanged += (_, _) => UpdateStatus();
+            _clearOtherLayersCheck = new CheckBox
+            {
+                Text = "Clear all other BG layers (full map replace)",
+                AutoSize = true,
+                Location = new Point(360, 28),
+                Checked = true,
+            };
+            _resizeMapCheck = new CheckBox
+            {
+                Text = "Resize map bounds to match PNG size",
+                AutoSize = true,
+                Location = new Point(360, 52),
+                Checked = true,
+            };
             _applyButton = new Button
             {
                 Text = "Apply to Map",
@@ -252,7 +270,7 @@ namespace Dragon_Radar
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 Location = new Point(bottomBar.Width - 102, 28),
             };
-            bottomBar.Controls.AddRange([_statusLabel, _clearUnassignedCheck, _replaceTilesetCheck, _applyButton, cancelBtn]);
+            bottomBar.Controls.AddRange([_statusLabel, _clearUnassignedCheck, _replaceTilesetCheck, _clearOtherLayersCheck, _resizeMapCheck, _applyButton, cancelBtn]);
 
             Controls.Add(_canvasPanel);
             Controls.Add(topBar);

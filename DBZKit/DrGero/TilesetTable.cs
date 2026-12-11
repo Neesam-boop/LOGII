@@ -658,7 +658,8 @@ namespace DrGero.Rendering
             Bitmap pngBitmap,
             int[,] layerAssignment,
             bool clearUnassignedOnTouchedLayers = false,
-            bool replaceOldTileset = false)
+            bool replaceOldTileset = false,
+            bool clearOtherEditableLayers = false)
         {
             if (mapOffset <= 0) throw new ArgumentOutOfRangeException(nameof(mapOffset));
             int tilesW = layerAssignment.GetLength(0);
@@ -767,7 +768,7 @@ namespace DrGero.Rendering
 
                 for (int l = 0; l < 4; l++)
                 {
-                    if (layerTouched[l]) continue;
+                    if (layerTouched[l] || clearOtherEditableLayers) continue;
                     rom.PushPosition(mapOffset + 0x14 + l * 4);
                     int lAddr = rom.ReadPointer();
                     rom.PopPosition();
@@ -957,7 +958,7 @@ namespace DrGero.Rendering
 
             for (int l = 0; l < 4; l++)
             {
-                if (!layerTouched[l]) continue;
+                if (!layerTouched[l] && !clearOtherEditableLayers) continue;
 
                 rom.PushPosition(mapOffset + 0x14 + l * 4);
                 int layerAddr = rom.ReadPointer();
@@ -978,6 +979,28 @@ namespace DrGero.Rendering
                 if (editor == null) continue;
 
                 int layerCells = 0;
+                if (!layerTouched[l] && clearOtherEditableLayers)
+                {
+                    int wTiles = editor.NumCols * 32;
+                    int hTiles = editor.NumRows * 32;
+                    for (int ty = 0; ty < hTiles; ty++)
+                    {
+                        for (int tx = 0; tx < wTiles; tx++)
+                        {
+                            int wx = tx * 8 - editor.OffX;
+                            int wy = ty * 8 - editor.OffY;
+                            if (editor.GetTile(wx, wy) is ushort prev && prev != 0 && editor.SetTile(wx, wy, 0))
+                                layerCells++;
+                        }
+                    }
+                    if (layerCells > 0)
+                    {
+                        updatedLayers++;
+                        updatedCells += layerCells;
+                    }
+                    continue;
+                }
+
                 for (int ty = 0; ty < tilesH; ty++)
                 {
                     for (int tx = 0; tx < tilesW; tx++)

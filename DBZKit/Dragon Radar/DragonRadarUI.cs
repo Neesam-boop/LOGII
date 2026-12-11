@@ -9724,7 +9724,17 @@ namespace Dragon_Radar
                     form.ImportedBitmap,
                     form.LayerAssignments,
                     form.ClearUnassignedOnTouchedLayers,
-                    form.ReplaceOldTileset);
+                    form.ReplaceOldTileset,
+                    form.ClearOtherEditableLayers);
+
+                if (form.ResizeMapToPng)
+                {
+                    int targetW = Math.Clamp(form.ImportedBitmap.Width, MapResizer.ScreenWidth, MapResizer.MaxSize);
+                    int targetH = Math.Clamp(form.ImportedBitmap.Height, MapResizer.ScreenHeight, MapResizer.MaxSize);
+                    string? resizeErr = MapResizer.Resize(_rom, _currentMapOffset, targetW, targetH, growLayers: true, out _);
+                    if (resizeErr != null)
+                        res.Notes.Add("Map resize note: " + resizeErr);
+                }
 
                 _tileEditors.Clear();
                 _dirty = true;
