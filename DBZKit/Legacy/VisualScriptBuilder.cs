@@ -213,6 +213,7 @@ namespace Legacy
         private ComboBox? _cmdCombo;
         private Button? _scriptEditBtn;
         private Action<string>? _onScriptEditSelect;
+        private Action<VisualScriptStepPreview?>? _onStepPreviewChanged;
         private List<(string Label, Func<VisualStep> Factory)>? _cmdFactories;
         private bool _unifiedMode;
         private byte[]? _romBytesCache;
@@ -333,7 +334,7 @@ namespace Legacy
             };
             topBar.Controls.AddRange(new Control[] { cmdCombo, addBtn, upBtn, downBtn, delBtn, scriptEditBtn });
 
-            _list.SelectedIndexChanged += (_, _) => { if (!_updatingUi) BuildStepEditor(); };
+            _list.SelectedIndexChanged += (_, _) => { if (!_updatingUi) { BuildStepEditor(); NotifyStepPreview(); } };
 
             var edSplit = new Splitter { Dock = DockStyle.Bottom, Height = 3, BackColor = SystemColors.ControlDark };
             Controls.Add(_list);
@@ -341,6 +342,59 @@ namespace Legacy
             Controls.Add(topBar);
             Controls.Add(edSplit);
             Controls.Add(_editorHost);
+        }
+
+        public void SetStepPreviewHandler(Action<VisualScriptStepPreview?>? onStepPreviewChanged)
+        {
+            _onStepPreviewChanged = onStepPreviewChanged;
+            NotifyStepPreview();
+        }
+
+        private void NotifyStepPreview()
+        {
+            if (_onStepPreviewChanged == null) return;
+            int idx = _list.SelectedIndex;
+            if (idx < 0 || idx >= _steps.Count)
+            {
+                _onStepPreviewChanged(null);
+                return;
+            }
+
+            var charPos = new Dictionary<int, (float X, float Y)>();
+            for (int i = 0; i < idx; i++)
+            {
+                var prev = _steps[i];
+                switch (prev.Kind)
+                {
+                    case StepKind.SpawnCharacter:
+                    case StepKind.SetPositionInstant:
+                    case StepKind.WalkToPosition:
+                    case StepKind.FlyToPosition:
+                        charPos[prev.A] = (prev.B, prev.C);
+                        break;
+                }
+            }
+
+            var cur = _steps[idx];
+            VisualScriptStepPreview? preview = cur.Kind switch
+            {
+                StepKind.SpawnCharacter => new VisualScriptStepPreview(
+                    VisualScriptPreviewKind.SpawnCharacter, cur.A, CharName(cur.A), null, null, cur.B, cur.C),
+                StepKind.WalkToPosition => charPos.TryGetValue(cur.A, out var wStart)
+                    ? new VisualScriptStepPreview(VisualScriptPreviewKind.WalkTo, cur.A, CharName(cur.A), wStart.X, wStart.Y, cur.B, cur.C)
+                    : new VisualScriptStepPreview(VisualScriptPreviewKind.WalkTo, cur.A, CharName(cur.A), null, null, cur.B, cur.C),
+                StepKind.FlyToPosition => charPos.TryGetValue(cur.A, out var fStart)
+                    ? new VisualScriptStepPreview(VisualScriptPreviewKind.FlyTo, cur.A, CharName(cur.A), fStart.X, fStart.Y, cur.B, cur.C)
+                    : new VisualScriptStepPreview(VisualScriptPreviewKind.FlyTo, cur.A, CharName(cur.A), null, null, cur.B, cur.C),
+                StepKind.SetPositionInstant => charPos.TryGetValue(cur.A, out var pStart)
+                    ? new VisualScriptStepPreview(VisualScriptPreviewKind.SetPosition, cur.A, CharName(cur.A), pStart.X, pStart.Y, cur.B, cur.C)
+                    : new VisualScriptStepPreview(VisualScriptPreviewKind.SetPosition, cur.A, CharName(cur.A), null, null, cur.B, cur.C),
+                StepKind.Camera when cur.Flag => new VisualScriptStepPreview(
+                    VisualScriptPreviewKind.CameraPan, -1, "Camera", null, null, cur.A, cur.B),
+                _ => null,
+            };
+
+            _onStepPreviewChanged(preview);
         }
 
         public void ConfigureScriptEditMenu(Action<string>? onSelectScript)
@@ -607,6 +661,7 @@ namespace Legacy
 
         private void EmitCode()
         {
+            NotifyStepPreview();
             HasUnparsedCode = false;
             _banner.Visible = false;
             CodeChanged?.Invoke(this, EventArgs.Empty);

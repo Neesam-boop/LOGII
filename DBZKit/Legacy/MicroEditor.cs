@@ -23,6 +23,25 @@ namespace Legacy
     /// Every Apply writes the new data to free space, repoints the field, and saves the ROM file --
     /// Dragon Radar watches that file and reloads, so nothing needs closing.
     /// </summary>
+    public enum VisualScriptPreviewKind
+    {
+        None = 0,
+        SpawnCharacter,
+        WalkTo,
+        FlyTo,
+        SetPosition,
+        CameraPan,
+    }
+
+    public sealed record VisualScriptStepPreview(
+        VisualScriptPreviewKind Kind,
+        int CharId,
+        string Label,
+        float? StartX,
+        float? StartY,
+        float TargetX,
+        float TargetY);
+
     public static class MicroEditor
     {
         public static void Run(string[] args)
@@ -52,7 +71,7 @@ namespace Legacy
                 Application.Run(form);
         }
 
-        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, string? focus = null, Action? onCommitted = null, bool visualSequenceOnly = false, Action<string>? onScriptEditSelect = null)
+        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, string? focus = null, Action? onCommitted = null, bool visualSequenceOnly = false, Action<string>? onScriptEditSelect = null, Action<VisualScriptStepPreview?>? onStepPreviewChanged = null)
         {
 
             static string MakeConditionEditable(string text)
@@ -513,6 +532,8 @@ namespace Legacy
             var form = new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig, visualSequenceOnly);
             if (visualSequenceOnly && onScriptEditSelect != null)
                 form.SetScriptEditHandler(onScriptEditSelect);
+            if (visualSequenceOnly && onStepPreviewChanged != null)
+                form.SetStepPreviewHandler(onStepPreviewChanged);
             return form;
         }
     }

@@ -831,6 +831,11 @@ namespace Legacy
             _unifiedBuilder.ConfigureScriptEditMenu(onScriptEditSelect);
         }
 
+        internal void SetStepPreviewHandler(Action<VisualScriptStepPreview?>? onStepPreviewChanged)
+        {
+            _unifiedBuilder.SetStepPreviewHandler(onStepPreviewChanged);
+        }
+
         private void SetFlowView(bool active)
         {
             if (_rawScript || _flowViewActive == active) return;

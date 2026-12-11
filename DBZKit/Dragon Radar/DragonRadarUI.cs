@@ -2477,6 +2477,7 @@ namespace Dragon_Radar
         private ToolStripDropDownButton? _visualScriptEditMenuBtn;
         private string? _loadedVisualScriptKey;
         private string? _activeVisualMicroArgs;
+        private Legacy.VisualScriptStepPreview? _visualScriptStepPreview;
         private bool _visualScriptCommitting;
 
         private void BuildVisualScriptTab()
@@ -2631,6 +2632,11 @@ namespace Dragon_Radar
             if (_visualScriptContentHost == null) return;
             _loadedVisualScriptKey = null;
             _activeVisualMicroArgs = null;
+            if (_visualScriptStepPreview != null)
+            {
+                _visualScriptStepPreview = null;
+                mapPictureBox.Invalidate();
+            }
             if (_visualScriptEditMenuBtn != null) _visualScriptEditMenuBtn.Visible = true;
             if (_visualScriptTitleLabel != null) _visualScriptTitleLabel.Text = "Visual Script";
             while (_visualScriptContentHost.Controls.Count > 0)
@@ -2782,7 +2788,12 @@ namespace Dragon_Radar
                         }
                     },
                     visualSequenceOnly: true,
-                    onScriptEditSelect: OpenVisualScriptMenuChoice);
+                    onScriptEditSelect: OpenVisualScriptMenuChoice,
+                    onStepPreviewChanged: preview =>
+                    {
+                        _visualScriptStepPreview = preview;
+                        mapPictureBox.Invalidate();
+                    });
 
                 if (form == null)
                 {
@@ -4073,6 +4084,136 @@ namespace Dragon_Radar
                 _previewStepIdx++;
                 BeginCurrentPreviewStep();
             }
+        }
+
+        private void DrawVisualScriptStepPreview(Graphics g, Legacy.VisualScriptStepPreview vp)
+        {
+            static void DrawTag(Graphics gr, string text, float x, float y, Color textColor, int maxW)
+            {
+                using var font = new Font("Consolas", 7.5f, FontStyle.Bold);
+                var sz = gr.MeasureString(text, font);
+                float bx = Math.Max(0, Math.Min(x, Math.Max(0, maxW - sz.Width - 4)));
+                float by = Math.Max(0, y);
+                using var bg = new SolidBrush(Color.FromArgb(215, 16, 18, 26));
+                using var border = new Pen(textColor, 1f);
+                using var fg = new SolidBrush(textColor);
+                gr.FillRectangle(bg, bx, by, sz.Width + 4, sz.Height + 2);
+                gr.DrawRectangle(border, bx, by, sz.Width + 4, sz.Height + 2);
+                gr.DrawString(text, font, fg, bx + 2, by + 1);
+            }
+
+            static void DrawArrowHead(Graphics gr, PointF from, PointF to, Color color)
+            {
+                float dx = to.X - from.X;
+                float dy = to.Y - from.Y;
+                float len = MathF.Sqrt(dx * dx + dy * dy);
+                if (len < 6f) return;
+                float ux = dx / len;
+                float uy = dy / len;
+                float px = -uy;
+                float py = ux;
+                const float arrowLen = 8f;
+                const float arrowHalfW = 4f;
+                var tip = to;
+                var left = new PointF(tip.X - ux * arrowLen + px * arrowHalfW, tip.Y - uy * arrowLen + py * arrowHalfW);
+                var right = new PointF(tip.X - ux * arrowLen - px * arrowHalfW, tip.Y - uy * arrowLen - py * arrowHalfW);
+                using var brush = new SolidBrush(color);
+                gr.FillPolygon(brush, new[] { tip, left, right });
+            }
+
+            int mapW = _currentMapBitmap?.Width ?? 4096;
+
+            if (vp.Kind == Legacy.VisualScriptPreviewKind.CameraPan)
+            {
+                var camColor = Color.FromArgb(255, 70, 220);
+                float cx = vp.TargetX;
+                float cy = vp.TargetY;
+                using var darkPen = new Pen(Color.FromArgb(200, 0, 0, 0), 3f);
+                using var camPen = new Pen(camColor, 1.5f);
+                using var boxPen = new Pen(camColor, 1.5f) { DashStyle = DashStyle.Dash };
+                g.DrawRectangle(darkPen, cx - 18, cy - 12, 36, 24);
+                g.DrawRectangle(boxPen, cx - 18, cy - 12, 36, 24);
+                g.DrawLine(darkPen, cx - 9, cy, cx + 9, cy);
+                g.DrawLine(darkPen, cx, cy - 9, cx, cy + 9);
+                g.DrawLine(camPen, cx - 9, cy, cx + 9, cy);
+                g.DrawLine(camPen, cx, cy - 9, cx, cy + 9);
+                g.DrawEllipse(camPen, cx - 4, cy - 4, 8, 8);
+                DrawTag(g, $"Camera ({(int)cx}, {(int)cy})", cx + 10, cy - 22, camColor, mapW);
+                return;
+            }
+
+            if (vp.Kind == Legacy.VisualScriptPreviewKind.SpawnCharacter)
+            {
+                float sx = vp.TargetX;
+                float sy = vp.TargetY;
+                var spawnColor = Color.DeepSkyBlue;
+                Bitmap? icon = (_rom != null && _game != null && vp.CharId >= 0) ? CharacterIconReader.GetIcon(_rom, _game.Config, vp.CharId) : null;
+                if (icon != null)
+                    g.DrawImage(icon, sx - icon.Width / 2f, sy - icon.Height / 2f, icon.Width, icon.Height);
+                using var darkRing = new Pen(Color.Black, 3f);
+                using var ring = new Pen(spawnColor, 2f);
+                g.DrawEllipse(darkRing, sx - 8, sy - 8, 16, 16);
+                g.DrawEllipse(ring, sx - 8, sy - 8, 16, 16);
+                DrawTag(g, $"Spawn: {vp.Label} ({(int)sx}, {(int)sy})", sx + 10, sy - 14, spawnColor, mapW);
+                return;
+            }
+
+            // WalkTo / FlyTo / SetPosition
+            var destColor = vp.Kind switch
+            {
+                Legacy.VisualScriptPreviewKind.FlyTo => Color.Cyan,
+                Legacy.VisualScriptPreviewKind.SetPosition => Color.Gold,
+                _ => Color.LimeGreen,
+            };
+            string verb = vp.Kind switch
+            {
+                Legacy.VisualScriptPreviewKind.FlyTo => "Fly To",
+                Legacy.VisualScriptPreviewKind.SetPosition => "Set Pos",
+                _ => "Walk To",
+            };
+
+            PointF? startPt = null;
+            if (vp.StartX.HasValue && vp.StartY.HasValue)
+            {
+                startPt = new PointF(vp.StartX.Value, vp.StartY.Value);
+            }
+            else if (vp.CharId >= 0)
+            {
+                var match = _currentEntities.FirstOrDefault(e => e.Kind is EntityKind.Character or EntityKind.Enemy && e.TypeId == vp.CharId);
+                if (match != null)
+                    startPt = new PointF(match.X, match.Y);
+            }
+
+            var to = new PointF(vp.TargetX, vp.TargetY);
+            if (startPt is PointF from)
+            {
+                using var bgLine = new Pen(Color.FromArgb(190, 0, 0, 0), 4f);
+                using var fgLine = new Pen(destColor, 2f) { DashStyle = DashStyle.Dash };
+                g.DrawLine(bgLine, from, to);
+                g.DrawLine(fgLine, from, to);
+                DrawArrowHead(g, from, to, destColor);
+
+                var startColor = Color.DeepSkyBlue;
+                Bitmap? icon = (_rom != null && _game != null && vp.CharId >= 0) ? CharacterIconReader.GetIcon(_rom, _game.Config, vp.CharId) : null;
+                if (icon != null)
+                    g.DrawImage(icon, from.X - icon.Width / 2f, from.Y - icon.Height / 2f, icon.Width, icon.Height);
+                else
+                {
+                    using var fill = new SolidBrush(startColor);
+                    g.FillEllipse(fill, from.X - 5, from.Y - 5, 10, 10);
+                }
+                using var sRing = new Pen(startColor, 1.5f);
+                g.DrawEllipse(sRing, from.X - 7, from.Y - 7, 14, 14);
+                DrawTag(g, $"{vp.Label} ({(int)from.X}, {(int)from.Y})", from.X + 9, from.Y - 14, startColor, mapW);
+            }
+
+            using var tDark = new Pen(Color.Black, 3f);
+            using var tPen = new Pen(destColor, 2f);
+            using var tFill = new SolidBrush(destColor);
+            g.DrawEllipse(tDark, to.X - 6, to.Y - 6, 12, 12);
+            g.DrawEllipse(tPen, to.X - 6, to.Y - 6, 12, 12);
+            g.FillEllipse(tFill, to.X - 2.5f, to.Y - 2.5f, 5, 5);
+            DrawTag(g, $"{verb}: {vp.Label} ({(int)to.X}, {(int)to.Y})", to.X + 9, to.Y + 4, destColor, mapW);
         }
 
         private void DrawScriptPreviewOverlay(Graphics g)
@@ -5679,6 +5820,11 @@ namespace Dragon_Radar
             if (_previewRunning || _previewCompletedPaths.Count > 0)
             {
                 DrawScriptPreviewOverlay(g);
+            }
+
+            if (!inGame && _visualScriptStepPreview is { } vsPreview)
+            {
+                DrawVisualScriptStepPreview(g, vsPreview);
             }
 
             if (!inGame && _pickedMapPoint is Point picked)
