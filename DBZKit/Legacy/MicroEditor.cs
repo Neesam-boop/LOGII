@@ -1,4 +1,4 @@
-﻿using DrGero.IO;
+using DrGero.IO;
 using DrGero.Quests;
 using Legacy.Zenkai;
 
@@ -23,7 +23,7 @@ namespace Legacy
     /// Every Apply writes the new data to free space, repoints the field, and saves the ROM file --
     /// Dragon Radar watches that file and reloads, so nothing needs closing.
     /// </summary>
-    internal static class MicroEditor
+    public static class MicroEditor
     {
         public static void Run(string[] args)
         {
@@ -36,6 +36,15 @@ namespace Legacy
             int? condField = null;
             if (Arg("--cond-field") is { } cf && int.TryParse(cf.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? cf[2..] : cf, System.Globalization.NumberStyles.HexNumber, null, out int cfo) && cfo > 0)
                 condField = cfo;
+
+
+            var form = CreateEditorForm(rom, kind, field, title, layoutOffset, condField, args.Contains("--dialogue"), () => File.WriteAllBytes(romPath, rom.ToArray()));
+            if (form != null)
+                Application.Run(form);
+        }
+
+        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, Action? onCommitted = null)
+        {
 
             static string MakeConditionEditable(string text)
             {
@@ -225,11 +234,11 @@ namespace Legacy
                 if (address >= rom.Length)
                 {
                     MessageBox.Show($"The value at 0x{field:X} doesn't point inside the ROM (0x{address:X}), so there is no script or dialogue here to edit.", title);
-                    return;
+                    return null;
                 }
 
                 int enemyFunc = 0;
-                bool forceDialogue = args.Contains("--dialogue");
+
                 if (kind == "enemy")
                 {
                     rom.PushPosition(field - 4);
@@ -385,7 +394,7 @@ namespace Legacy
                             if (kind == "enemy") rom.PatchInt32(field - 4, DrGero.EnemyRecords.RunScriptFunc);
                         }
                     }
-                    File.WriteAllBytes(romPath, rom.ToArray()); // Dragon Radar's file watcher reloads from this
+                    onCommitted?.Invoke();
                     return (null, entryOffsets);
                 }
                 catch (Exception ex)
@@ -448,7 +457,7 @@ namespace Legacy
                         var written = DialogWriter.WriteTable(rom, subSlots);
                         int newOff = (int)(written.TableAddress & 0x00FFFFFF);
                         onTableWritten(newOff);
-                        File.WriteAllBytes(romPath, rom.ToArray());
+                        onCommitted?.Invoke();
                         return (null, written.EntryOffsets);
                     }
                     catch (Exception ex)
@@ -482,7 +491,7 @@ namespace Legacy
                             _ => 0u,
                         };
                         rom.PatchInt32(cfAddr, (int)newCond);
-                        File.WriteAllBytes(romPath, rom.ToArray());
+                        onCommitted?.Invoke();
                         return null;
                     }
                     catch (Exception ex)
@@ -492,7 +501,7 @@ namespace Legacy
                 });
             }
 
-            Application.Run(new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig));
+            return new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig);
         }
     }
 }

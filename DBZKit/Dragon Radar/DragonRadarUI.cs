@@ -2512,6 +2512,10 @@ namespace Dragon_Radar
             viewportToolStrip.Items.Insert(addTrigIdx + 12, _zoomOutButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 13, _zoomResetButton);
             viewportToolStrip.Items.Insert(addTrigIdx + 14, _zoomInButton);
+            var legacyBtn = new ToolStripDropDownButton("Legacy Scripts") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Open Legacy script/dialogue editor inside Dragon Radar" };
+            legacyBtn.DropDownOpening += (_, _) => PopulateLegacyToolbarMenu(legacyBtn);
+            viewportToolStrip.Items.Insert(addTrigIdx + 15, new ToolStripSeparator());
+            viewportToolStrip.Items.Insert(addTrigIdx + 16, legacyBtn);
             UpdateMapScriptsMenu();
         }
 
@@ -7958,9 +7962,105 @@ namespace Dragon_Radar
         // separate editor in Dragon Radar for it when Legacy already IS the shared script/
         // dialogue editor for triggers.
         // microArgs != null launches Legacy's micro editor (--micro-edit) instead of the full IDE.
+        private TabPage? _embeddedLegacyTab;
+
+        private void PopulateLegacyToolbarMenu(ToolStripDropDownButton menuBtn)
+        {
+            menuBtn.DropDownItems.Clear();
+            bool open = _rom != null && _currentEntry != null;
+            var selScript = new ToolStripMenuItem("Edit Selected Script...", null, (_, _) => editScriptButton.PerformClick()) { Enabled = open && editScriptButton.Enabled };
+            var selDlg = new ToolStripMenuItem("Edit Selected Dialogue...", null, (_, _) => editDialogueButton.PerformClick()) { Enabled = open && editDialogueButton.Enabled };
+            menuBtn.DropDownItems.Add(selScript);
+            menuBtn.DropDownItems.Add(selDlg);
+            menuBtn.DropDownItems.Add(new ToolStripSeparator());
+            menuBtn.DropDownItems.Add(new ToolStripMenuItem("Map Name Script...", null, (_, _) => EditMapScript(MapNameScriptOffset)) { Enabled = open });
+            menuBtn.DropDownItems.Add(new ToolStripMenuItem("Music Script...", null, (_, _) => EditMapScript(MusicScriptOffset)) { Enabled = open });
+            menuBtn.DropDownItems.Add(new ToolStripMenuItem("Variation Script...", null, (_, _) => EditMapScript(VariationScriptOffset)) { Enabled = open });
+            menuBtn.DropDownItems.Add(new ToolStripMenuItem("Entry Map Script...", null, (_, _) => EditMapScript(EnterScriptOffset)) { Enabled = open });
+            menuBtn.DropDownItems.Add(new ToolStripMenuItem("Leaving Map Script...", null, (_, _) => EditMapScript(LeaveScriptOffset)) { Enabled = open });
+        }
+
+        private void OpenEmbeddedLegacyEditor(string microArgs)
+        {
+            if (_rom == null) return;
+
+            static string? ParseArg(string src, string name)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(src, $@"(?:^|\s){System.Text.RegularExpressions.Regex.Escape(name)}=(""[^""]*""|\S+)");
+                return m.Success ? m.Groups[1].Value.Trim('"') : null;
+            }
+
+            string? kind = ParseArg(microArgs, "--kind");
+            string? fieldText = ParseArg(microArgs, "--field");
+            string title = ParseArg(microArgs, "--title") ?? "Legacy Script";
+            if (kind == null || fieldText == null
+                || !int.TryParse(fieldText.Replace("0x", "", StringComparison.OrdinalIgnoreCase), System.Globalization.NumberStyles.HexNumber, null, out int field))
+            {
+                return;
+            }
+
+            int condFieldVal = 0;
+            int? condField = ParseArg(microArgs, "--cond-field") is { } cf
+                && int.TryParse(cf.Replace("0x", "", StringComparison.OrdinalIgnoreCase), System.Globalization.NumberStyles.HexNumber, null, out condFieldVal)
+                && condFieldVal > 0 ? condFieldVal : null;
+            bool forceDialogue = System.Text.RegularExpressions.Regex.IsMatch(microArgs, @"(?:^|\s)--dialogue(?:\s|$)");
+
+            var form = Legacy.MicroEditor.CreateEditorForm(
+                _rom,
+                kind,
+                field,
+                title,
+                _currentMapOffset,
+                condField,
+                forceDialogue,
+                onCommitted: () =>
+                {
+                    _dirty = true;
+                    RescanQuestsAndFlags();
+                    RefreshMapKeepingPending();
+                    statusLabel.Text = $"Saved Legacy script changes at {DateTime.Now:T} (unsaved ROM).";
+                });
+            if (form == null) return;
+
+            if (_embeddedLegacyTab != null)
+            {
+                foreach (Control c in _embeddedLegacyTab.Controls)
+                    c.Dispose();
+                _embeddedLegacyTab.Controls.Clear();
+            }
+            else
+            {
+                _embeddedLegacyTab = new TabPage("Legacy Script") { Padding = new Padding(0) };
+            }
+
+            string tabLabel = title.Length > 28 ? title[..25] + "..." : title;
+            _embeddedLegacyTab.Text = $"Legacy: {tabLabel}";
+            form.TopLevel = false;
+            form.FormBorderStyle = FormBorderStyle.None;
+            form.Dock = DockStyle.Fill;
+            form.FormClosed += (_, _) =>
+            {
+                if (_embeddedLegacyTab != null && mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
+                    mainViewTabControl.TabPages.Remove(_embeddedLegacyTab);
+                mainViewTabControl.SelectedTab = mapViewerTabPage;
+            };
+
+            _embeddedLegacyTab.Controls.Add(form);
+            if (!mainViewTabControl.TabPages.Contains(_embeddedLegacyTab))
+                mainViewTabControl.TabPages.Add(_embeddedLegacyTab);
+            mainViewTabControl.SelectedTab = _embeddedLegacyTab;
+            form.Show();
+            statusLabel.Text = $"Opened '{title}' inside Dragon Radar.";
+        }
+
         private async Task LaunchLegacyForSelectedEntity(string? microArgs = null)
         {
             if (_rom == null || _currentEntry == null) return;
+            if (microArgs != null)
+            {
+                OpenEmbeddedLegacyEditor(microArgs);
+                return;
+            }
             // The micro editor can work on the map itself (its enter/leave scripts), so only the full IDE needs a selection.
             if (microArgs == null)
             {

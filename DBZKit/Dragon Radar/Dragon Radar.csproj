@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Bulma\Bulma.csproj" />
     <ProjectReference Include="..\DrGero\DrGero.csproj" />
+    <ProjectReference Include="..\Legacy\Legacy.csproj" />
   </ItemGroup>
 
   <ItemGroup>
