@@ -774,9 +774,10 @@ namespace DrGero.Rendering
                     var ed = TileLayerEditor.Open(rom, lAddr, game);
                     if (ed == null) continue;
 
-                    ushort[] flat = ed.ExportAll();
-                    foreach (ushort entry in flat)
+                    byte[] flat = ed.ExportTilemap();
+                    for (int bi = 0; bi + 1 < flat.Length; bi += 2)
                     {
+                        ushort entry = (ushort)(flat[bi] | (flat[bi + 1] << 8));
                         int slot = entry & 0x3FF;
                         if (slot == 0) continue;
                         if (slot < curStaticCount)
