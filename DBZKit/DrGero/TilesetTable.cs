@@ -456,6 +456,171 @@ namespace DrGero.Rendering
             return newLayerAddr;
         }
 
+
+        /// <summary>
+        /// Quantizes an external PNG (sliced into 8x8 tiles row-major) to the game's 256-color BG palette,
+        /// allocates free VRAM slots (0..1023) not used by static or animated tiles, and appends them as
+        /// 1-strip sequences on <paramref name="mapOffset"/>. If <paramref name="onlyIndices"/> is non-null,
+        /// only those 0-based PNG tile indices are imported (saving VRAM when importing from Tiled).
+        /// </summary>
+        public static (int AddedCount, Dictionary<int, int> TileMap) AppendCustomTiles(
+            ROM rom,
+            Config.Game game,
+            int mapOffset,
+            Bitmap pngBitmap,
+            IEnumerable<int>? onlyIndices = null)
+        {
+            if (mapOffset <= 0) throw new ArgumentOutOfRangeException(nameof(mapOffset));
+            int cols = pngBitmap.Width / 8;
+            int rows = pngBitmap.Height / 8;
+            if (cols <= 0 || rows <= 0)
+                throw new InvalidOperationException("Custom tileset PNG must be at least 8x8 pixels.");
+
+            Color[] pal = MapRenderer.ReadBGPalette(rom, game);
+            var argbCache = new Dictionary<int, byte>();
+            byte Quantize(Color c)
+            {
+                if (c.A < 128) return 0;
+                int key = c.ToArgb();
+                if (argbCache.TryGetValue(key, out byte cached)) return cached;
+                int bestIdx = 1;
+                int bestDist = int.MaxValue;
+                for (int i = 1; i < pal.Length; i++)
+                {
+                    int dr = c.R - pal[i].R;
+                    int dg = c.G - pal[i].G;
+                    int db = c.B - pal[i].B;
+                    int dist = dr * dr + dg * dg + db * db;
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestIdx = i;
+                        if (dist == 0) break;
+                    }
+                }
+                argbCache[key] = (byte)bestIdx;
+                return (byte)bestIdx;
+            }
+
+            HashSet<int>? filter = onlyIndices != null ? new HashSet<int>(onlyIndices) : null;
+            var tilesToImport = new List<(int PngIdx, byte[] Pixels)>();
+
+            for (int ty = 0; ty < rows; ty++)
+            {
+                for (int tx = 0; tx < cols; tx++)
+                {
+                    int pngIdx = ty * cols + tx;
+                    if (filter != null && !filter.Contains(pngIdx)) continue;
+
+                    byte[] block = new byte[64];
+                    bool anyOpaque = false;
+                    for (int py = 0; py < 8; py++)
+                    {
+                        for (int px = 0; px < 8; px++)
+                        {
+                            byte idx = Quantize(pngBitmap.GetPixel(tx * 8 + px, ty * 8 + py));
+                            block[py * 8 + px] = idx;
+                            if (idx != 0) anyOpaque = true;
+                        }
+                    }
+                    if (!anyOpaque && filter == null) continue;
+                    tilesToImport.Add((pngIdx, block));
+                }
+            }
+
+            if (tilesToImport.Count == 0)
+                throw new InvalidOperationException("No non-transparent 8x8 tiles found in the PNG.");
+
+            // Determine free VRAM slots in 0..1023
+            bool[] used = new bool[MaxSlots];
+            used[0] = true;
+            int staticCount = ReadAtlasIndices(rom, mapOffset).Length;
+            for (int i = 0; i < Math.Min(staticCount, MaxSlots); i++)
+                used[i] = true;
+            foreach (var seq in ReadAnimatedSequences(rom, mapOffset))
+            {
+                for (int s = seq.VramOffset; s < seq.VramOffset + seq.Frames; s++)
+                {
+                    if (s >= 0 && s < MaxSlots) used[s] = true;
+                }
+            }
+
+            // Collect contiguous free runs from top (1023) downward, or allocate highest contiguous run first
+            var freeSlots = new List<int>();
+            for (int s = MaxSlots - 1; s >= 1; s--)
+            {
+                if (!used[s]) freeSlots.Add(s);
+            }
+
+            if (tilesToImport.Count > freeSlots.Count)
+                throw new InvalidOperationException($"Not enough free VRAM tile slots on this map (need {tilesToImport.Count}, only {freeSlots.Count} free out of {MaxSlots}).");
+
+            // Take the highest freeSlots and sort ascending so contiguous runs stay in order
+            var chosen = freeSlots.Take(tilesToImport.Count).OrderBy(s => s).ToList();
+            var runs = new List<(int Start, int Count)>();
+            int runStart = chosen[0], runCount = 1;
+            for (int i = 1; i < chosen.Count; i++)
+            {
+                if (chosen[i] == runStart + runCount && runCount < 255)
+                {
+                    runCount++;
+                }
+                else
+                {
+                    runs.Add((runStart, runCount));
+                    runStart = chosen[i];
+                    runCount = 1;
+                }
+            }
+            runs.Add((runStart, runCount));
+
+            rom.PushPosition(mapOffset + 0x0C);
+            int oldSeqCount = rom.ReadInt();
+            int oldSeqList = rom.ReadPointer();
+            rom.PopPosition();
+            var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
+
+            var tileMap = new Dictionary<int, int>();
+            int tileCursor = 0;
+            int addedSeqs = 0;
+
+            foreach (var (start, count) in runs)
+            {
+                byte[] rawTiles = new byte[count * 64];
+                for (int i = 0; i < count; i++)
+                {
+                    var (pngIdx, pixels) = tilesToImport[tileCursor++];
+                    Buffer.BlockCopy(pixels, 0, rawTiles, i * 64, 64);
+                    tileMap[pngIdx] = start + i;
+                }
+
+                byte[] stream = Engine.FrameImport.CompressLiteral(rawTiles);
+                byte[] stripBlob = new byte[4 + stream.Length];
+                BitConverter.GetBytes(rawTiles.Length).CopyTo(stripBlob, 0);
+                stream.CopyTo(stripBlob, 4);
+                int stripAddr = rom.AllocateFreeSpace(stripBlob.Length);
+                rom.WriteBytesAt(stripAddr, stripBlob);
+
+                byte[] seqStruct = new byte[8];
+                seqStruct[0] = 1;
+                seqStruct[1] = (byte)count;
+                BitConverter.GetBytes((ushort)start).CopyTo(seqStruct, 2);
+                BitConverter.GetBytes(0x08000000 | stripAddr).CopyTo(seqStruct, 4);
+                int seqAddr = rom.AllocateFreeSpace(seqStruct.Length);
+                rom.WriteBytesAt(seqAddr, seqStruct);
+
+                seqPtrs.AddRange(BitConverter.GetBytes(0x08000000 | seqAddr));
+                addedSeqs++;
+            }
+
+            int newSeqList = rom.AllocateFreeSpace(seqPtrs.Count);
+            rom.WriteBytesAt(newSeqList, seqPtrs.ToArray());
+            rom.PatchInt32(mapOffset + 0x0C, oldSeqCount + addedSeqs);
+            rom.PatchInt32(mapOffset + 0x10, 0x08000000 | newSeqList);
+
+            return (tileMap.Count, tileMap);
+        }
+
         // Animated tile sequences (map +0xC count, +0x10 pointer array) are uploaded at their own
         // vramOffset..vramOffset+frames-1 tile ids -- see MapRenderer.DrawTileset.
         public static List<(int VramOffset, int Frames, int FirstStripPtr)> ReadAnimatedSequences(ROM rom, int mapOffset)

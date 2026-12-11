@@ -313,7 +313,8 @@ namespace Dragon_Radar
         // layer is a SLOT in that map's own tileset, so a tile from another map is first resolved
         // to its atlas tile (source map's slot table) and then to a slot in THIS map's table,
         // adding one if needed (TilesetTable.EnsureAtlasTile).
-        private ComboBox _tileSourceCombo = null!; // every map by Zone/Area; the item index is the map index
+        private ComboBox _tileSourceCombo = null!;
+        private Button _importCustomTilesetButton = null!; // every map by Zone/Area; the item index is the map index
         private bool _suppressTileSourceEvents;
         private int _tileSourceMap = -1;                   // map index whose tiles the list shows (-1 = this map)
         private int[]? _sourceAtlasIndices;                // slot -> atlas tile for that other map; null = this map
@@ -802,6 +803,9 @@ namespace Dragon_Radar
             _tileSourceCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215, DropDownWidth = 320, MaxDropDownItems = 20 };
             _tileSourceCombo.SelectedIndexChanged += TileSourceCombo_SelectedIndexChanged;
             tips.SetToolTip(_tileSourceCombo, "Pick any map to browse its tileset in the Tiles tab and paint with its tiles. Pick this map again to go back to its own tiles.");
+            _importCustomTilesetButton = new Button { Text = "Import Custom Tileset (.png)...", AutoSize = true, Margin = new Padding(3, 4, 3, 2) };
+            tips.SetToolTip(_importCustomTilesetButton, "Slice a custom PNG into 8x8 tiles (quantized to the BG palette) and add them to this map's VRAM.");
+            _importCustomTilesetButton.Click += (_, _) => ImportCustomTilesetPng();
 
             // ---- collision ----
             _paintCollisionButton = Check("Paint collision", "Click and hold on the map to paint collision. Red cells are where you ARE allowed to walk; anything not red is barred.");
@@ -899,7 +903,8 @@ namespace Dragon_Radar
                 Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton),
                 Row(Caption("Preview"), _savedStampPreviewBox),
                 Caption("Tiles from map (Zone / Area)"),
-                _tileSourceCombo);
+                _tileSourceCombo,
+                _importCustomTilesetButton);
 
             tilesTabPage.Controls.Remove(listView1);
             listView1.Dock = DockStyle.Fill;
@@ -5529,6 +5534,8 @@ namespace Dragon_Radar
             {
                 _dirty = true;
                 RerenderMapView();
+                _currentUsedTilesets = new HashSet<Range>(_currentTilesets.Keys);
+                if (_tileSourceMap < 0) RefreshTilePaletteForLayer();
                 if (_tileSourceMap < 0) RefreshTilePaletteForLayer();
                 UpdateStatusLabel();
                 mapPictureBox.Invalidate();
@@ -9646,8 +9653,24 @@ namespace Dragon_Radar
 
             try
             {
+                var meta = TiledMapIO.ReadTmxMapMetadata(dlg.FileName);
+                if (meta.MapOffset is int tmxOff && tmxOff > 0 && tmxOff != _currentMapOffset)
+                {
+                    var ans = MessageBox.Show(
+                        $"This .tmx was exported from Z{meta.Zone}_A{meta.Area}_v{meta.Variation}, which does not match the currently open map.\n\nImport it into the currently open map anyway?",
+                        "Different Map Warning",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning);
+                    if (ans != DialogResult.Yes) return;
+                }
+
                 var res = TiledMapIO.ImportFromTiled(
                     dlg.FileName,
+                    _rom,
+                    _game.Config,
+                    _currentMapOffset,
+                    _game.MapEntries,
+                    MapLayouts,
                     layer => GetTileEditor(layer),
                     (wx, wy, allowed) => SetCollisionAtWorld(wx, wy, allowed, record: false));
 
@@ -9664,6 +9687,47 @@ namespace Dragon_Radar
             catch (Exception ex)
             {
                 MessageBox.Show("Failed to import Tiled map:\n" + ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ImportCustomTilesetPng()
+        {
+            if (_rom == null || _game == null || _currentEntry == null || _currentMapOffset <= 0)
+            {
+                MessageBox.Show("Open a ROM and select a map first.", "Import Custom Tileset");
+                return;
+            }
+
+            using var dlg = new OpenFileDialog
+            {
+                Title = "Import Custom Tileset PNG (8x8 grid)",
+                Filter = "PNG Image (*.png)|*.png",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                using var bmp = new Bitmap(dlg.FileName);
+                var (added, map) = TilesetTable.AppendCustomTiles(_rom, _game.Config, _currentMapOffset, bmp);
+                _dirty = true;
+                _tileSourceMap = -1;
+                SyncTileSourceBox();
+                RerenderMapView();
+                _currentUsedTilesets = new HashSet<Range>(_currentTilesets.Keys);
+                RefreshTilePaletteForLayer();
+
+                int minSlot = map.Values.Min();
+                int maxSlot = map.Values.Max();
+                statusLabel.Text = $"Imported {added} custom tile(s) into VRAM slots {minSlot}–{maxSlot} (unsaved ROM).";
+                MessageBox.Show(
+                    $"Imported {added} custom 8x8 tile(s) into VRAM slots {minSlot}–{maxSlot}.\n\nThey are now at the bottom of the Tiles palette (and will also be included if you export to Tiled).\nRemember to save the ROM when ready.",
+                    "Import Custom Tileset Complete",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to import custom tileset:\n" + ex.Message, "Import Custom Tileset Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

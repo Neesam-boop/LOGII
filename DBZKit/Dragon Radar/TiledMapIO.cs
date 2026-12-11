@@ -8,6 +8,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Dragon_Radar
@@ -127,6 +128,11 @@ namespace Dragon_Radar
                 new XAttribute("tileheight", TileSize),
                 new XAttribute("tilecount", tileCount),
                 new XAttribute("columns", TilesetColumns),
+                new XElement("properties",
+                    new XElement("property", new XAttribute("name", "map_offset"), new XAttribute("value", $"0x{mapOffset:X}")),
+                    new XElement("property", new XAttribute("name", "zone"), new XAttribute("type", "int"), new XAttribute("value", entry.Zone)),
+                    new XElement("property", new XAttribute("name", "area"), new XAttribute("type", "int"), new XAttribute("value", entry.Area)),
+                    new XElement("property", new XAttribute("name", "variation"), new XAttribute("type", "int"), new XAttribute("value", entry.Variation))),
                 new XElement("image",
                     new XAttribute("source", tilesetFileName),
                     new XAttribute("width", TilesetColumns * TileSize),
@@ -257,30 +263,215 @@ namespace Dragon_Radar
             return new ExportResult(tmxPath, mapPngPath, tilesetPngPath, exportedLayers, mapTilesW, mapTilesH);
         }
 
+        public static (int? Zone, int? Area, int? Variation, int? MapOffset) ReadTmxMapMetadata(string tmxPath)
+        {
+            var doc = XDocument.Load(tmxPath);
+            var mapEl = doc.Root;
+            if (mapEl == null) return (null, null, null, null);
+
+            int? zone = null, area = null, variation = null, mapOffset = null;
+            var props = mapEl.Element("properties");
+            if (props != null)
+            {
+                foreach (var p in props.Elements("property"))
+                {
+                    string pname = (string?)p.Attribute("name") ?? "";
+                    string pval = (string?)p.Attribute("value") ?? "";
+                    if (string.Equals(pname, "zone", StringComparison.OrdinalIgnoreCase) && int.TryParse(pval, out int z)) zone = z;
+                    else if (string.Equals(pname, "area", StringComparison.OrdinalIgnoreCase) && int.TryParse(pval, out int a)) area = a;
+                    else if (string.Equals(pname, "variation", StringComparison.OrdinalIgnoreCase) && int.TryParse(pval, out int v)) variation = v;
+                    else if (string.Equals(pname, "map_offset", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string hex = pval.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? pval[2..] : pval;
+                        if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int off))
+                            mapOffset = off;
+                    }
+                }
+            }
+            return (zone, area, variation, mapOffset);
+        }
+
+        private sealed record TilesetSourceInfo(int FirstGid, string Name, int SourceMapOffset, string? ImagePath);
+
         public static ImportResult ImportFromTiled(
             string tmxPath,
+            ROM rom,
+            Game game,
+            int currentMapOffset,
+            IReadOnlyList<MapEntry> mapEntries,
+            Func<MapEntry, IReadOnlyList<int>> getMapLayouts,
             Func<int, TileLayerEditor?> getTileEditor,
             Func<int, int, bool, bool>? setCollisionAtWorld)
         {
             var doc = XDocument.Load(tmxPath);
             var mapEl = doc.Root ?? throw new InvalidDataException("Invalid TMX file: missing <map> root.");
 
-            int mainFirstGid = 1;
+            int ResolveMapByZav(int zone, int area, int variation)
+            {
+                foreach (var me in mapEntries)
+                {
+                    if (me.Zone == zone && me.Area == area)
+                    {
+                        var layouts = getMapLayouts(me);
+                        if (variation >= 0 && variation < layouts.Count)
+                            return layouts[variation];
+                    }
+                }
+                return 0;
+            }
+
             int collisionFirstGid = 0;
+            var bgTilesets = new List<TilesetSourceInfo>();
+
             foreach (var ts in mapEl.Elements("tileset"))
             {
                 int fgid = (int?)ts.Attribute("firstgid") ?? 1;
                 string tsName = (string?)ts.Attribute("name") ?? "";
-                if (string.Equals(tsName, "Collision", StringComparison.OrdinalIgnoreCase))
+                string imgSrc = (string?)ts.Element("image")?.Attribute("source") ?? "";
+                string tsSrc = (string?)ts.Attribute("source") ?? "";
+
+                if (string.Equals(tsName, "Collision", StringComparison.OrdinalIgnoreCase)
+                    || imgSrc.EndsWith("_collision.png", StringComparison.OrdinalIgnoreCase))
+                {
                     collisionFirstGid = fgid;
-                else if (mainFirstGid == 1 || fgid < mainFirstGid)
-                    mainFirstGid = fgid;
+                    continue;
+                }
+
+                int srcMapOffset = 0;
+                var tsProps = ts.Element("properties");
+                if (tsProps != null)
+                {
+                    foreach (var p in tsProps.Elements("property"))
+                    {
+                        if (string.Equals((string?)p.Attribute("name"), "map_offset", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string pval = (string?)p.Attribute("value") ?? "";
+                            string hex = pval.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? pval[2..] : pval;
+                            if (int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int off))
+                                srcMapOffset = off;
+                        }
+                    }
+                }
+
+                if (srcMapOffset <= 0)
+                {
+                    foreach (string cand in new[] { tsName, imgSrc, tsSrc })
+                    {
+                        var m = Regex.Match(cand, @"Z(\d+)_A(\d+)_v(\d+)", RegexOptions.IgnoreCase);
+                        if (m.Success
+                            && int.TryParse(m.Groups[1].Value, out int z)
+                            && int.TryParse(m.Groups[2].Value, out int a)
+                            && int.TryParse(m.Groups[3].Value, out int v))
+                        {
+                            srcMapOffset = ResolveMapByZav(z, a, v);
+                            if (srcMapOffset > 0) break;
+                        }
+                    }
+                }
+
+                if (srcMapOffset <= 0 && fgid == 1)
+                    srcMapOffset = currentMapOffset;
+
+                string tmxDir = Path.GetDirectoryName(tmxPath) ?? ".";
+                string? resolvedImg = null;
+                if (!string.IsNullOrWhiteSpace(imgSrc))
+                {
+                    resolvedImg = Path.IsPathRooted(imgSrc) ? imgSrc : Path.GetFullPath(Path.Combine(tmxDir, imgSrc));
+                }
+                else if (!string.IsNullOrWhiteSpace(tsSrc))
+                {
+                    try
+                    {
+                        string tsxPath = Path.IsPathRooted(tsSrc) ? tsSrc : Path.GetFullPath(Path.Combine(tmxDir, tsSrc));
+                        if (File.Exists(tsxPath))
+                        {
+                            var tsxDoc = XDocument.Load(tsxPath);
+                            string? tsxImg = (string?)tsxDoc.Root?.Element("image")?.Attribute("source");
+                            if (!string.IsNullOrWhiteSpace(tsxImg))
+                                resolvedImg = Path.IsPathRooted(tsxImg) ? tsxImg : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(tsxPath) ?? tmxDir, tsxImg));
+                            if (string.IsNullOrWhiteSpace(tsName))
+                                tsName = (string?)tsxDoc.Root?.Attribute("name") ?? "";
+                        }
+                    }
+                    catch { }
+                }
+
+                string label = !string.IsNullOrWhiteSpace(tsName) ? tsName : (!string.IsNullOrWhiteSpace(imgSrc) ? Path.GetFileName(imgSrc) : $"firstgid={fgid}");
+                bgTilesets.Add(new TilesetSourceInfo(fgid, label, srcMapOffset, resolvedImg));
+            }
+
+            // Sort descending by FirstGid so we can find the owning tileset for any raw GID.
+            bgTilesets.Sort((a, b) => b.FirstGid.CompareTo(a.FirstGid));
+
+            var srcAtlasCache = new Dictionary<int, int[]>();
+            var ensureSlotCache = new Dictionary<int, int>();
+            var externalTileMaps = new Dictionary<int, Dictionary<int, int>>();
+            var externalFailedTs = new HashSet<int>();
+            var externalSkippedByTs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var notes = new List<string>();
+            bool tilesetFullWarned = false;
+
+            // Pre-scan any external non-ROM tilesets so their used 8x8 tiles are imported into map VRAM once.
+            var neededExternalByFirstGid = new Dictionary<int, HashSet<int>>();
+            foreach (var layerEl in mapEl.Elements("layer"))
+            {
+                string lname = ((string?)layerEl.Attribute("name") ?? "").Trim();
+                int w = (int?)layerEl.Attribute("width") ?? 0;
+                int h = (int?)layerEl.Attribute("height") ?? 0;
+                if (w <= 0 || h <= 0 || string.Equals(lname, "Collision", StringComparison.OrdinalIgnoreCase)) continue;
+                int? bg = ResolveBgLayerIndex(layerEl, lname);
+                if (bg is not int bgVal || bgVal < 0 || bgVal > 3) continue;
+                var layerGids = ParseLayerGids(layerEl, w * h);
+                if (layerGids == null) continue;
+                foreach (uint g in layerGids)
+                {
+                    uint r = g & TiledGidMask;
+                    if (r == 0 || (collisionFirstGid > 0 && (r == collisionFirstGid || r == collisionFirstGid + 1))) continue;
+                    foreach (var ts in bgTilesets)
+                    {
+                        if (r >= (uint)ts.FirstGid)
+                        {
+                            if (ts.SourceMapOffset <= 0)
+                            {
+                                if (!neededExternalByFirstGid.TryGetValue(ts.FirstGid, out var set))
+                                {
+                                    set = new HashSet<int>();
+                                    neededExternalByFirstGid[ts.FirstGid] = set;
+                                }
+                                set.Add((int)(r - (uint)ts.FirstGid));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            foreach (var ts in bgTilesets)
+            {
+                if (ts.SourceMapOffset > 0 || !neededExternalByFirstGid.TryGetValue(ts.FirstGid, out var usedSet) || usedSet.Count == 0)
+                    continue;
+                if (string.IsNullOrWhiteSpace(ts.ImagePath) || !File.Exists(ts.ImagePath))
+                {
+                    externalFailedTs.Add(ts.FirstGid);
+                    continue;
+                }
+                try
+                {
+                    using var extBmp = new Bitmap(ts.ImagePath);
+                    var (added, map) = TilesetTable.AppendCustomTiles(rom, game, currentMapOffset, extBmp, usedSet);
+                    externalTileMaps[ts.FirstGid] = map;
+                    notes.Add($"Imported {added} custom tile(s) from '{ts.Name}' into map VRAM.");
+                }
+                catch (Exception ex)
+                {
+                    externalFailedTs.Add(ts.FirstGid);
+                    notes.Add($"Could not import custom tileset '{ts.Name}': {ex.Message}");
+                }
             }
 
             int updatedLayers = 0;
             int updatedTiles = 0;
             int collisionUpdated = 0;
-            var notes = new List<string>();
 
             foreach (var layerEl in mapEl.Elements("layer"))
             {
@@ -337,16 +528,86 @@ namespace Dragon_Radar
                     {
                         uint gid = gids[(ty * width) + tx];
                         uint raw = gid & TiledGidMask;
-                        int tid = raw >= (uint)mainFirstGid ? (int)(raw - (uint)mainFirstGid) : 0;
-                        if (tid < 0 || tid > 1023) tid = 0;
 
                         ushort entry = 0;
-                        if (tid > 0)
+                        if (raw > 0)
                         {
-                            entry = (ushort)tid;
-                            if ((gid & TiledFlipH) != 0) entry |= 1 << 10;
-                            if ((gid & TiledFlipV) != 0) entry |= 1 << 11;
+                            if (collisionFirstGid > 0 && (raw == collisionFirstGid || raw == collisionFirstGid + 1))
+                            {
+                                // Someone accidentally painted Collision tiles onto a BG layer -- skip rather than corrupting BG.
+                                continue;
+                            }
+
+                            TilesetSourceInfo? owner = null;
+                            foreach (var ts in bgTilesets)
+                            {
+                                if (raw >= (uint)ts.FirstGid)
+                                {
+                                    owner = ts;
+                                    break;
+                                }
+                            }
+
+                            if (owner == null)
+                            {
+                                externalSkippedByTs["unknown"] = externalSkippedByTs.GetValueOrDefault("unknown") + 1;
+                                continue;
+                            }
+
+                            int localTid = (int)(raw - (uint)owner.FirstGid);
+                            int targetSlot;
+                            if (owner.SourceMapOffset <= 0)
+                            {
+                                if (!externalTileMaps.TryGetValue(owner.FirstGid, out var extMap) || !extMap.TryGetValue(localTid, out targetSlot))
+                                {
+                                    externalSkippedByTs[owner.Name] = externalSkippedByTs.GetValueOrDefault(owner.Name) + 1;
+                                    continue;
+                                }
+                            }
+                            else if (owner.SourceMapOffset == currentMapOffset)
+                            {
+                                targetSlot = localTid;
+                            }
+                            else
+                            {
+                                if (!srcAtlasCache.TryGetValue(owner.SourceMapOffset, out var srcAtlas))
+                                {
+                                    srcAtlas = TilesetTable.ReadAtlasIndices(rom, owner.SourceMapOffset);
+                                    srcAtlasCache[owner.SourceMapOffset] = srcAtlas;
+                                }
+                                if (localTid <= 0 || localTid >= srcAtlas.Length)
+                                {
+                                    externalSkippedByTs[owner.Name] = externalSkippedByTs.GetValueOrDefault(owner.Name) + 1;
+                                    continue;
+                                }
+                                int atlasIdx = srcAtlas[localTid];
+                                if (!ensureSlotCache.TryGetValue(atlasIdx, out targetSlot))
+                                {
+                                    targetSlot = TilesetTable.EnsureAtlasTile(rom, currentMapOffset, atlasIdx);
+                                    if (targetSlot < 0 || targetSlot > 0x3FF)
+                                    {
+                                        if (!tilesetFullWarned)
+                                        {
+                                            notes.Add("This map's tileset is full (or overlaps animated tile slots), so some cross-map tiles were skipped.");
+                                            tilesetFullWarned = true;
+                                        }
+                                        continue;
+                                    }
+                                    ensureSlotCache[atlasIdx] = targetSlot;
+                                }
+                            }
+
+                            if (targetSlot < 0 || targetSlot > 1023) targetSlot = 0;
+                            if (targetSlot > 0)
+                            {
+                                entry = (ushort)targetSlot;
+                                if ((gid & TiledFlipH) != 0) entry |= 1 << 10;
+                                if ((gid & TiledFlipV) != 0) entry |= 1 << 11;
+                            }
                         }
+
+                        ushort? prev = editor.GetTile(tx * TileSize, ty * TileSize);
+                        if (prev == null || prev.Value == entry) continue;
 
                         if (editor.SetTile(tx * TileSize, ty * TileSize, entry))
                             layerTilesChanged++;
@@ -358,6 +619,11 @@ namespace Dragon_Radar
                     updatedLayers++;
                     updatedTiles += layerTilesChanged;
                 }
+            }
+
+            foreach (var kv in externalSkippedByTs)
+            {
+                notes.Add($"Skipped {kv.Value} tile(s) from non-ROM/unrecognized tileset '{kv.Key}' (export the source map from Dragon Radar as *_tileset.png to use its tiles cross-map).");
             }
 
             return new ImportResult(updatedLayers, updatedTiles, collisionUpdated, notes);
