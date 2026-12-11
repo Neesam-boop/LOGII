@@ -214,76 +214,78 @@ namespace Legacy
             _animTimer.Tick += (_, _) => StepAnimPreview();
             Disposed += (_, _) => { StopAnimPreview(); StopAudio(); };
 
-            var addBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4) };
-            void AddBtn(string text, Func<VisualStep> factory)
+            var cmdFactories = new List<(string Label, Func<VisualStep> Factory)>
             {
-                var btn = new Button { Text = "+ " + text, AutoSize = true, Margin = new Padding(2) };
-                btn.Click += (_, _) =>
-                {
-                    if (_readOnly) return;
-                    _steps.Add(factory());
-                    RefreshList(_steps.Count - 1);
-                    EmitCode();
-                };
-                addBar.Controls.Add(btn);
-            }
+                ("Play Animation", () => new VisualStep { Kind = StepKind.PlayAnimation, A = 0, B = 4, Flag = true }),
+                ("Set Active NPC", () => new VisualStep { Kind = StepKind.SetActiveNpc, A = 60 }),
+                ("Walk To", () => new VisualStep { Kind = StepKind.WalkToPosition, A = 60, B = 112, C = 144 }),
+                ("Fly To", () => new VisualStep { Kind = StepKind.FlyToPosition, A = 128, B = 88, C = 200 }),
+                ("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 1 }),
+                ("Disappear", () => new VisualStep { Kind = StepKind.DespawnNpc, A = 60 }),
+                ("Show Decor", () => new VisualStep { Kind = StepKind.FindCharacter, A = 0 }),
+                ("Spawn Char", () => new VisualStep { Kind = StepKind.SpawnCharacter, A = 44, B = 45, C = 767 }),
+                ("Set Pos Instant", () => new VisualStep { Kind = StepKind.SetPositionInstant, A = 0, B = 121, C = 108 }),
+                ("Set Velocity", () => new VisualStep { Kind = StepKind.SetVelocity, A = 71, B = 0, C = 0 }),
+                ("Wait Touch", () => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = 71 }),
+                ("Follow Char", () => new VisualStep { Kind = StepKind.SetFollow, A = 121, B = 128 }),
+                ("Transform Char", () => new VisualStep { Kind = StepKind.TransformCharacter, A = 0, B = 61 }),
+                ("Set Char HP", () => new VisualStep { Kind = StepKind.SetCharHp, A = 0, B = 500 }),
+                ("Set Char EP", () => new VisualStep { Kind = StepKind.SetCharEp, A = 1, B = 500 }),
+                ("Special Attack", () => new VisualStep { Kind = StepKind.SetSpecialAttack, A = 0, B = 1 }),
+                ("Damage Effect", () => new VisualStep { Kind = StepKind.ShowCharDamageEffect, A = 68 }),
+                ("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 }),
+                ("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 }),
+                ("Boss HP Bar", () => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = 48 }),
+                ("Scouter Entry", () => new VisualStep { Kind = StepKind.RegisterScouter, A = 0 }),
+                ("Hide Decor", () => new VisualStep { Kind = StepKind.HideDecoration, A = 0 }),
+                ("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 }),
+                ("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 }),
+                ("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 }),
+                ("Play SFX", () => new VisualStep { Kind = StepKind.PlaySfxChar, A = 71, B = 35 }),
+                ("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 }),
+                ("Screen Shake", () => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = 25, B = 80 }),
+                ("Trigger Map Event", () => new VisualStep { Kind = StepKind.TriggerMapEvent, A = 1 }),
+                ("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 }),
+                ("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true }),
+                ("Wait Frames", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 }),
+                ("Cutscene", () => new VisualStep { Kind = StepKind.PlayerVisible, A = 1 }),
+                ("Fade Screen", () => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = 4 }),
+                ("Camera", () => new VisualStep { Kind = StepKind.Camera, A = 0, B = 0, C = 4, Flag = false }),
+                ("If ...", () => new VisualStep { Kind = StepKind.IfStart, A = 0, B = 0 }),
+                ("Else", () => new VisualStep { Kind = StepKind.ElseBlock }),
+                ("End If", () => new VisualStep { Kind = StepKind.EndIf }),
+                ("Go to Step", () => new VisualStep { Kind = StepKind.GoToStep, A = 1 }),
+                ("Other Opcode", () => new VisualStep { Kind = StepKind.CustomOpcode, OpcodeName = AllOpcodes[0].Name, Args = new int[Math.Max(0, AllOpcodes[0].Arity)] }),
+            };
 
-            AddBtn("Play Animation", () => new VisualStep { Kind = StepKind.PlayAnimation, A = 0, B = 4, Flag = true });
-            AddBtn("Set Active NPC", () => new VisualStep { Kind = StepKind.SetActiveNpc, A = 60 });
-            AddBtn("Walk To", () => new VisualStep { Kind = StepKind.WalkToPosition, A = 60, B = 112, C = 144 });
-            AddBtn("Fly To", () => new VisualStep { Kind = StepKind.FlyToPosition, A = 128, B = 88, C = 200 });
-            AddBtn("Set Facing", () => new VisualStep { Kind = StepKind.SetFacing, A = 0, B = 1 });
-            AddBtn("Disappear", () => new VisualStep { Kind = StepKind.DespawnNpc, A = 60 });
-            AddBtn("Show Decor", () => new VisualStep { Kind = StepKind.FindCharacter, A = 0 });
-            AddBtn("Spawn Char", () => new VisualStep { Kind = StepKind.SpawnCharacter, A = 44, B = 45, C = 767 });
-            AddBtn("Set Pos Instant", () => new VisualStep { Kind = StepKind.SetPositionInstant, A = 0, B = 121, C = 108 });
-            AddBtn("Set Velocity", () => new VisualStep { Kind = StepKind.SetVelocity, A = 71, B = 0, C = 0 });
-            AddBtn("Wait Touch", () => new VisualStep { Kind = StepKind.WaitTouchPlayer, A = 71 });
-            AddBtn("Follow Char", () => new VisualStep { Kind = StepKind.SetFollow, A = 121, B = 128 });
-            AddBtn("Transform Char", () => new VisualStep { Kind = StepKind.TransformCharacter, A = 0, B = 61 });
-            AddBtn("Set Char HP", () => new VisualStep { Kind = StepKind.SetCharHp, A = 0, B = 500 });
-            AddBtn("Set Char EP", () => new VisualStep { Kind = StepKind.SetCharEp, A = 1, B = 500 });
-            AddBtn("Special Attack", () => new VisualStep { Kind = StepKind.SetSpecialAttack, A = 0, B = 1 });
-            AddBtn("Damage Effect", () => new VisualStep { Kind = StepKind.ShowCharDamageEffect, A = 68 });
-            AddBtn("Fire Ki Blast", () => new VisualStep { Kind = StepKind.FireKiBlast, A = 134, B = 67, C = 100 });
-            AddBtn("Flash Color", () => new VisualStep { Kind = StepKind.FlashScreenColor, A = 74, B = 255, C = 0, D = 0, E = 10 });
-            AddBtn("Boss HP Bar", () => new VisualStep { Kind = StepKind.ShowBossHealthBar, A = 48 });
-            AddBtn("Scouter Entry", () => new VisualStep { Kind = StepKind.RegisterScouter, A = 0 });
-            AddBtn("Hide Decor", () => new VisualStep { Kind = StepKind.HideDecoration, A = 0 });
-            AddBtn("Story Flag", () => new VisualStep { Kind = StepKind.StoryFlag, A = 5, B = 0 });
-            AddBtn("Spawn Item", () => new VisualStep { Kind = StepKind.SpawnItem, A = 11 });
-            AddBtn("Remove Item", () => new VisualStep { Kind = StepKind.RemoveItem, A = 37 });
-            AddBtn("Play SFX", () => new VisualStep { Kind = StepKind.PlaySfxChar, A = 71, B = 35 });
-            AddBtn("Play Audio", () => new VisualStep { Kind = StepKind.PlayAudio, A = 47 });
-            AddBtn("Screen Shake", () => new VisualStep { Kind = StepKind.PlayAudioBlocking, A = 25, B = 80 });
-            AddBtn("Trigger Map Event", () => new VisualStep { Kind = StepKind.TriggerMapEvent, A = 1 });
-            AddBtn("Play Music", () => new VisualStep { Kind = StepKind.PlayMusic, A = 1 });
-            AddBtn("Warp Map", () => new VisualStep { Kind = StepKind.WarpToMap, A = 2, B = 25, C = 1, D = 120, E = 104, Flag = true });
-            AddBtn("Wait", () => new VisualStep { Kind = StepKind.WaitFrames, A = 60 });
-            AddBtn("Cutscene", () => new VisualStep { Kind = StepKind.PlayerVisible, A = 1 });
-            AddBtn("Fade Screen", () => new VisualStep { Kind = StepKind.FadeScreen, A = 0, B = 4 });
-            AddBtn("Camera", () => new VisualStep { Kind = StepKind.Camera, A = 0, B = 0, C = 4, Flag = false });
-            AddBtn("If ...", () => new VisualStep { Kind = StepKind.IfStart, A = 0, B = 0 });
-            AddBtn("Else", () => new VisualStep { Kind = StepKind.ElseBlock });
-            AddBtn("End If", () => new VisualStep { Kind = StepKind.EndIf });
-            AddBtn("Go to Step", () => new VisualStep { Kind = StepKind.GoToStep, A = 1 });
-            AddBtn("Other Opcode", () => new VisualStep { Kind = StepKind.CustomOpcode, OpcodeName = AllOpcodes[0].Name, Args = new int[Math.Max(0, AllOpcodes[0].Arity)] });
+            var cmdCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 155, Margin = new Padding(2, 3, 4, 2) };
+            foreach (var c in cmdFactories) cmdCombo.Items.Add(c.Label);
+            cmdCombo.SelectedIndex = 0;
 
-            var moveBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4) };
-            var upBtn = new Button { Text = "Move Up", AutoSize = true };
-            var downBtn = new Button { Text = "Move Down", AutoSize = true };
-            var delBtn = new Button { Text = "Remove Step", AutoSize = true };
+            var addBtn = new Button { Text = "+ Add", AutoSize = true, Margin = new Padding(0, 2, 6, 2) };
+            addBtn.Click += (_, _) =>
+            {
+                if (_readOnly || cmdCombo.SelectedIndex < 0) return;
+                _steps.Add(cmdFactories[cmdCombo.SelectedIndex].Factory());
+                RefreshList(_steps.Count - 1);
+                EmitCode();
+            };
+
+            var upBtn = new Button { Text = "▲", Width = 28, Margin = new Padding(0, 2, 2, 2) };
+            var downBtn = new Button { Text = "▼", Width = 28, Margin = new Padding(0, 2, 2, 2) };
+            var delBtn = new Button { Text = "Remove", AutoSize = true, Margin = new Padding(0, 2, 2, 2) };
             upBtn.Click += (_, _) => MoveStep(-1);
             downBtn.Click += (_, _) => MoveStep(1);
             delBtn.Click += (_, _) => RemoveStep();
-            moveBar.Controls.AddRange(new Control[] { upBtn, downBtn, delBtn });
+
+            var topBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4, 2, 4, 2) };
+            topBar.Controls.AddRange(new Control[] { cmdCombo, addBtn, upBtn, downBtn, delBtn });
 
             _list.SelectedIndexChanged += (_, _) => { if (!_updatingUi) BuildStepEditor(); };
 
             Controls.Add(_list);
             Controls.Add(_banner);
-            Controls.Add(addBar);
-            Controls.Add(moveBar);
+            Controls.Add(topBar);
             Controls.Add(_editorHost);
         }
 

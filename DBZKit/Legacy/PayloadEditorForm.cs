@@ -56,7 +56,7 @@ namespace Legacy
         private readonly List<Step> _steps;
         private readonly bool _rawScript;
 
-        private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 26 };
+        private readonly ListBox _list = new() { Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 20 };
         private readonly Scintilla _script = new() { Dock = DockStyle.Fill };
         private readonly TabControl _scriptTabs = new() { Dock = DockStyle.Fill, Visible = false };
         private readonly VisualScriptBuilder _visualBuilder = new() { Dock = DockStyle.Fill };
@@ -78,9 +78,9 @@ namespace Legacy
         // Live preview of the selected message: portrait, box position and width (see DialogPreview).
         private readonly ComboBox _position = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170 };
         private readonly CheckBox _center = new() { Text = "Centre text (^)", AutoSize = true };
-        private readonly Label _speakerInfo = new() { Dock = DockStyle.Top, Height = 38, Padding = new Padding(4, 2, 4, 0), ForeColor = Color.DimGray };
-        private readonly DialogPreviewControl _preview = new();
-        private readonly Panel _previewHolder = new() { Dock = DockStyle.Bottom, Height = 380, Visible = false };
+        private readonly Label _speakerInfo = new() { Dock = DockStyle.Top, Height = 24, Padding = new Padding(4, 2, 4, 0), ForeColor = Color.DimGray, AutoEllipsis = true };
+        private readonly DialogPreviewControl _preview = new(scale: 1);
+        private readonly Panel _previewHolder = new() { Dock = DockStyle.Bottom, Height = 174, Visible = false };
         private readonly byte[]? _romForPreview;
         private readonly int _layoutOffset;
         private readonly Button _unlockScriptBtn = new() { Text = "Unlock Editing", AutoSize = true, Dock = DockStyle.Left, Visible = false };
@@ -134,34 +134,47 @@ namespace Legacy
 
             Text = title;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(1000, romForPreview != null ? 900 : 580);
-            MinimumSize = new Size(700, romForPreview != null ? 700 : 400);
+            ClientSize = new Size(860, romForPreview != null ? 580 : 500);
+            MinimumSize = new Size(640, 440);
             ShowIcon = false;
 
-            // ---- left: step list + add/remove/reorder ----
-            var addMessage = new Button { Text = "+ Message", AutoSize = true };
-            var addScript = new Button { Text = "+ Script", AutoSize = true };
-            var addEnd = new Button { Text = "+ End", AutoSize = true };
-            var remove = new Button { Text = "Remove", AutoSize = true };
-            var up = new Button { Text = "Up", AutoSize = true };
-            var down = new Button { Text = "Down", AutoSize = true };
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = true };
-            if (!rawScript)
-                buttons.Controls.AddRange(new Control[] { addMessage, addScript, addEnd, remove, up, down });
-            addEnd.Click += (_, _) => AddStep(isScript: false, isEnd: true);
-
-            // The list is the whole table. Steps run downwards until an End; a script that finishes with
-            // `return N;` carries on at step N, which is how one table holds a conversation per story state.
-            var hint = new Label
+            // ---- compact top toolbar ----
+            var topToolbar = new ToolStrip
             {
-                Dock = DockStyle.Top, Height = 98, Padding = new Padding(4), ForeColor = Color.DimGray,
-                Text = "Every conversation in this table. Steps run downwards until an End.\r\nIn a script, \"return 3;\" carries on at step 3: that is how it picks a conversation. Those numbers follow when you add, remove or move steps.",
+                Dock = DockStyle.Top,
+                GripStyle = ToolStripGripStyle.Hidden,
+                RenderMode = ToolStripRenderMode.System,
+                Padding = new Padding(4, 2, 4, 2),
+                Visible = !rawScript && !visualSequenceOnly,
             };
+            var tbMessage = new ToolStripButton("Message") { ToolTipText = "Jump to next Message step (or add one if none)" };
+            var tbNewMessage = new ToolStripButton("New Message") { ToolTipText = "Insert a new blank Message step" };
+            var tbScript = new ToolStripButton("Script") { ToolTipText = "Insert a new Script step" };
+            var tbEnd = new ToolStripButton("End") { ToolTipText = "Insert an End marker" };
+            var tbRemove = new ToolStripButton("Remove") { ToolTipText = "Remove selected step" };
+            var tbUp = new ToolStripButton("Move Up") { ToolTipText = "Move selected step up" };
+            var tbDown = new ToolStripButton("Move Down") { ToolTipText = "Move selected step down" };
+            var tbCompile = new ToolStripButton("Compile") { ToolTipText = "Check that all scripts compile" };
+            topToolbar.Items.AddRange(new ToolStripItem[]
+            {
+                tbMessage, tbNewMessage, tbScript, tbEnd,
+                new ToolStripSeparator(),
+                tbRemove, tbUp, tbDown,
+                new ToolStripSeparator(),
+                tbCompile,
+            });
+            tbMessage.Click += (_, _) => FocusOrAddMessageStep();
+            tbNewMessage.Click += (_, _) => AddStep(isScript: false, blankSpeaker: true);
+            tbScript.Click += (_, _) => AddStep(isScript: true);
+            tbEnd.Click += (_, _) => AddStep(isScript: false, isEnd: true);
+            tbRemove.Click += (_, _) => RemoveSelected();
+            tbUp.Click += (_, _) => MoveSelected(-1);
+            tbDown.Click += (_, _) => MoveSelected(1);
+            tbCompile.Click += (_, _) => TryCompileAll(showSuccess: true);
 
-            var left = new Panel { Dock = DockStyle.Left, Width = 330 };
+            // ---- left: compact step sequence ----
+            var left = new Panel { Dock = DockStyle.Left, Width = 235 };
             left.Controls.Add(_list);
-            left.Controls.Add(hint);
-            left.Controls.Add(buttons);
             if (rawScript) left.Visible = false; // a single plain script -- nothing to list
 
             // ---- right: the editor for the selected step ----
@@ -187,9 +200,28 @@ namespace Legacy
             // Box position + centring (the leading '!' / '@' / '#' and '^' of the message, kept out of the text you edit).
             _position.Items.AddRange(new object[] { "Auto (engine decides)", "Top (Y 40)", "Middle (Y 80)", "Bottom (Y 120)" });
             _position.SelectedIndex = 0;
-            var formatBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 32, Padding = new Padding(4, 4, 0, 0) };
+            var formatBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, Padding = new Padding(4, 3, 0, 0), Visible = false };
             formatBar.Controls.AddRange(new Control[] { new Label { Text = "Box position:", AutoSize = true, Margin = new Padding(0, 5, 4, 0) }, _position, _center });
-            _center.Margin = new Padding(12, 4, 0, 0);
+            _center.Margin = new Padding(10, 4, 0, 0);
+            _argPanel.Visible = false;
+
+            var msgOptionsBtn = new Button { Text = "Options ▾", AutoSize = true, Height = 23, Location = new Point(344, 4) };
+            msgOptionsBtn.Click += (_, _) =>
+            {
+                bool show = !formatBar.Visible;
+                formatBar.Visible = show;
+                _argPanel.Visible = show;
+                if (!rawScript) { _jumpOn.Visible = show; _jumpTo.Visible = show; }
+                msgOptionsBtn.Text = show ? "Options ▴" : "Options ▾";
+            };
+            top.Controls.Add(msgOptionsBtn);
+            if (!rawScript)
+            {
+                _jumpOn.Visible = false;
+                _jumpTo.Visible = false;
+                _jumpOn.Location = new Point(428, 7);
+                _jumpTo.Location = new Point(558, 5);
+            }
 
             _preview.Anchor = AnchorStyles.Top;
             _preview.Location = new Point(8, 4);
@@ -347,7 +379,7 @@ namespace Legacy
             _rightModeBar.Controls.Add(flowHint);
             _rightModeBar.Controls.Add(_flowViewBtn);
             _rightModeBar.Controls.Add(_stepViewBtn);
-            _rightModeBar.Visible = !rawScript && !visualSequenceOnly;
+            _rightModeBar.Visible = false;
             _stepViewBtn.Click += (_, _) => SetFlowView(false);
             _flowViewBtn.Click += (_, _) => SetFlowView(true);
             UpdateModeButtons();
@@ -421,8 +453,11 @@ namespace Legacy
             bar.Controls.Add(apply);
             bar.Controls.Add(ok);
 
+            var leftSplitter = new Splitter { Dock = DockStyle.Left, Width = 4, Visible = !rawScript && !visualSequenceOnly };
             Controls.Add(right);
+            Controls.Add(leftSplitter);
             Controls.Add(left);
+            Controls.Add(topToolbar);
             Controls.Add(bar);
             if (conditionConfig is { } cc)
             {
@@ -507,67 +542,61 @@ namespace Legacy
                     }
                 }
 
-                int x = b.Left + 4;
+                int x = b.Left + 3;
                 if (underScript)
                 {
                     using var treePen = new Pen(selected ? Color.FromArgb(180, 220, 255) : Color.LightSteelBlue, 1);
-                    g.DrawLine(treePen, b.Left + 10, b.Top, b.Left + 10, b.Top + b.Height / 2);
-                    g.DrawLine(treePen, b.Left + 10, b.Top + b.Height / 2, b.Left + 17, b.Top + b.Height / 2);
-                    x += 14;
+                    g.DrawLine(treePen, b.Left + 8, b.Top, b.Left + 8, b.Top + b.Height / 2);
+                    g.DrawLine(treePen, b.Left + 8, b.Top + b.Height / 2, b.Left + 13, b.Top + b.Height / 2);
+                    x += 10;
                 }
 
-                // Step index
+                // Compact step index
                 string idxText = $"{e.Index}";
-                using var idxFont = new Font("Segoe UI", 8f, FontStyle.Bold);
+                using var idxFont = new Font("Segoe UI", 7.5f, FontStyle.Bold);
                 var idxColor = selected ? SystemColors.HighlightText : dim ? Color.Silver : Color.DimGray;
-                TextRenderer.DrawText(g, idxText, idxFont, new Rectangle(x, b.Top, 24, b.Height), idxColor,
+                TextRenderer.DrawText(g, idxText, idxFont, new Rectangle(x, b.Top, 18, b.Height), idxColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                x += 24;
+                x += 18;
 
-                // Type badge
-                string badge = st.IsEnd ? "END" : st.RawEntry != null ? "JUMP" : st.IsScript ? "SCRIPT" : "MSG";
+                // Compact type badge
+                string badge = st.IsEnd ? "END" : st.RawEntry != null ? "JMP" : st.IsScript ? "SCR" : "MSG";
                 Color badgeBg = st.IsEnd ? Color.FromArgb(130, 140, 152)
                     : st.RawEntry != null ? Color.FromArgb(107, 70, 193)
                     : st.IsScript ? Color.FromArgb(43, 108, 176)
                     : Color.FromArgb(46, 125, 90);
                 if (dim) badgeBg = Color.FromArgb(180, badgeBg);
-                int badgeW = st.IsScript ? 44 : 36;
-                var badgeRect = new Rectangle(x, b.Top + (b.Height - 17) / 2, badgeW, 17);
+                const int badgeW = 29;
+                var badgeRect = new Rectangle(x, b.Top + (b.Height - 14) / 2, badgeW, 14);
                 using (var bgBrush = new SolidBrush(badgeBg)) g.FillRectangle(bgBrush, badgeRect);
-                using var badgeFont = new Font("Segoe UI", 7f, FontStyle.Bold);
+                using var badgeFont = new Font("Segoe UI", 6.5f, FontStyle.Bold);
                 TextRenderer.DrawText(g, badge, badgeFont, badgeRect, Color.White,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                x += badgeW + 5;
+                x += badgeW + 4;
 
                 // Mini portrait icon for Message steps
                 if (isMsg)
                 {
-                    var iconRect = new Rectangle(x, b.Top + (b.Height - 20) / 2, 20, 20);
+                    var iconRect = new Rectangle(x, b.Top + (b.Height - 15) / 2, 15, 15);
                     var portrait = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
                     g.DrawImage(portrait, iconRect);
-                    x += 24;
+                    x += 18;
                 }
 
-                // Summary text
+                // Short summary text
                 string summary = st.IsEnd
-                    ? (st.NextTalk != null && _steps.Contains(st.NextTalk) ? $"end (next talk -> step {_steps.IndexOf(st.NextTalk)})" : "end")
+                    ? (st.NextTalk != null && _steps.Contains(st.NextTalk) ? $"end (-> { _steps.IndexOf(st.NextTalk)})" : "end")
                     : st.RawEntry != null
-                        ? $"Jump -> 0x{0x08000000 | st.JumpTarget:X8}"
+                        ? $"Jump 0x{0x08000000 | st.JumpTarget:X8}"
                         : FirstLine(st.Text);
-                if (!st.IsEnd && st.Next != null && _steps.Contains(st.Next))
-                    summary += $"  (then step {_steps.IndexOf(st.Next)})";
 
                 var textColor = selected ? SystemColors.HighlightText : dim ? Color.Silver : SystemColors.WindowText;
-                TextRenderer.DrawText(g, summary, e.Font, new Rectangle(x, b.Top, Math.Max(10, b.Right - x - 4), b.Height), textColor,
+                TextRenderer.DrawText(g, summary, e.Font, new Rectangle(x, b.Top, Math.Max(10, b.Right - x - 2), b.Height), textColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                e.DrawFocusRectangle();
+                                e.DrawFocusRectangle();
             };
-            addMessage.Click += (_, _) => AddStep(isScript: false);
-            addScript.Click += (_, _) => AddStep(isScript: true);
-            remove.Click += (_, _) => RemoveSelected();
-            up.Click += (_, _) => MoveSelected(-1);
-            down.Click += (_, _) => MoveSelected(1);
+
             _message.TextChanged += (_, _) => { if (!_loading) { RefreshListLabels(); UpdatePreview(); } };
             _speakerCombo.SelectedIndexChanged += (_, _) =>
             {
@@ -754,7 +783,7 @@ namespace Legacy
                 _unlockScriptBtn.Visible = _shown.ScriptReadOnly;
                 if (_shown.ScriptReadOnly)
                     SetStatus("This script is read-only (some syntax may not round-trip). Click 'Unlock Editing' to edit anyway.", isError: true);
-                RebuildFollowingMessagesPanel(i);
+                // Contextual mode: keep right panel focused on the selected step only.
             }
             else
             {
@@ -1439,13 +1468,27 @@ namespace Legacy
             _loading = false;
         }
 
-        private void AddStep(bool isScript, bool isEnd = false)
+        private void FocusOrAddMessageStep()
+        {
+            int cur = _list.SelectedIndex;
+            for (int j = cur + 1; j < _steps.Count; j++)
+            {
+                if (!_steps[j].IsScript && !_steps[j].IsEnd && _steps[j].RawEntry == null)
+                {
+                    _list.SelectedIndex = j;
+                    return;
+                }
+            }
+            AddStep(isScript: false);
+        }
+
+        private void AddStep(bool isScript, bool isEnd = false, bool blankSpeaker = false)
         {
             CommitShown();
             var before = _steps.ToList();
             int at = _list.SelectedIndex + 1;
-            // A new message starts with the speaker of the line above it.
-            byte speaker = _steps.Take(at).LastOrDefault(s => !s.IsScript && !s.IsLocked)?.Character ?? 0;
+            // A new message starts with the speaker of the line above it unless blankSpeaker is requested.
+            byte speaker = blankSpeaker ? (byte)0 : _steps.Take(at).LastOrDefault(s => !s.IsScript && !s.IsLocked)?.Character ?? 0;
             _steps.Insert(at, new Step { IsScript = isScript, IsEnd = isEnd, Character = speaker, Highlighted = at > 0 && _steps[at - 1].Highlighted });
             RenumberReturns(before);
             _shown = null; // the texts were just rewritten; don't write the editor's copy back over them
