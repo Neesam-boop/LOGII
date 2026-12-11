@@ -475,6 +475,47 @@ namespace Legacy.Zenkai
                 return;
             }
 
+            if (opName.Equals("PushToAltStack", StringComparison.OrdinalIgnoreCase))
+            {
+                if (args.Length == 1)
+                    EmitSingleArg(bytes, args[0], opName, varDefs);
+                else if (args.Length != 0)
+                    throw new ZenkaiAssemblerException($"PushToAltStack expects 0 or 1 argument(s), got {args.Length}");
+                bytes.Add(0x1B);
+                return;
+            }
+
+            byte? postOp = opName.ToLowerInvariant() switch
+            {
+                "steptypepost_pop" => (byte)0x15,
+                "steptypepost_incpeek" => (byte)0x16,
+                "steptypepost_peek" => (byte)0x17,
+                "steptypepost_popdec" => (byte)0x18,
+                "steptypepost_decpeek" => (byte)0x19,
+                "steptypepost_peekdec" => (byte)0x1A,
+                _ => null,
+            };
+            if (postOp is byte postOpcode)
+            {
+                bool takesValue = postOpcode is 0x15 or 0x18;
+                if (takesValue && args.Length == 2)
+                {
+                    EmitSingleArg(bytes, args[0], opName, varDefs);
+                    if (args[1] is not ZenkaiParser.IntArgContext idxArg2)
+                        throw new ZenkaiAssemblerException($"{opName} second argument must be a byte index (0..255)");
+                    long idx2 = ParseInt(idxArg2.INT().GetText());
+                    bytes.Add(postOpcode);
+                    bytes.Add((byte)idx2);
+                    return;
+                }
+                if (args.Length != 1 || args[0] is not ZenkaiParser.IntArgContext idxArg)
+                    throw new ZenkaiAssemblerException($"{opName} expects a constant byte index (0..255)");
+                long idx = ParseInt(idxArg.INT().GetText());
+                bytes.Add(postOpcode);
+                bytes.Add((byte)idx);
+                return;
+            }
+
             if (!OpcodeTable.TryResolveFuzzy(opName, out var op, out string? resolveError) || op == null)
                 throw new ZenkaiAssemblerException(resolveError ?? $"Unknown opcode '{opName}'");
 

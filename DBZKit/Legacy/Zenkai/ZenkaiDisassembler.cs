@@ -250,6 +250,7 @@ namespace Legacy.Zenkai
                             // each (0x04-0x10 case blocks there do exactly this pop-2/push-1
                             // math already) -- this just mirrors that here instead of
                             // discarding whatever's pending as a fake "orphan".
+                            long imm = insn.Args.Count > 0 ? insn.Args[0] : 0;
                             var (arity, symbol, produces) = insn.StepOpcode switch
                             {
                                 0x04 => (2, "AND", true),
@@ -266,8 +267,14 @@ namespace Legacy.Zenkai
                                 0x0F => (2, "<", true),
                                 0x10 => (2, "<=", true),
                                 0x14 => (1, "StackPop", false),
+                                0x15 => (1, $"StepTypePost_Pop({imm})", false),
+                                0x16 => (0, $"StepTypePost_IncPeek({imm})", true),
+                                0x17 => (0, $"StepTypePost_Peek({imm})", true),
+                                0x18 => (1, $"StepTypePost_PopDec({imm})", false),
+                                0x19 => (0, $"StepTypePost_DecPeek({imm})", true),
+                                0x1A => (0, $"StepTypePost_PeekDec({imm})", true),
                                 0x1B => (1, "PushToAltStack", false),
-                                _ => (1, $"op_0x{insn.StepOpcode:X2}", false), // 0x03, 0x15-0x1A -- semantics too uncertain to claim a result
+                                _ => (1, $"op_0x{insn.StepOpcode:X2}", false), // 0x03 -- semantics too uncertain to claim a result
                             };
 
                             var operands = Take(arity);
@@ -276,7 +283,7 @@ namespace Legacy.Zenkai
                             // Constant folding (display only): arithmetic on plain literals is shown as the literal it computes, so
                             // `PushByte 8; StackNegate` reads `-8` (a legal Zenkai literal) instead of a temp `var t = (NEG(8));`.
                             // Same 32-bit signed semantics as the VM handlers; division by zero is left unfolded.
-                            if (produces && operands.Count == arity && operands.All(o => o.Kind == ValKind.Literal && long.TryParse(o.Text, out _)))
+                            if (produces && arity > 0 && operands.Count == arity && operands.All(o => o.Kind == ValKind.Literal && long.TryParse(o.Text, out _)))
                             {
                                 var n = operands.Select(o => (int)long.Parse(o.Text)).ToArray();
                                 int? folded = insn.StepOpcode switch
@@ -315,6 +322,10 @@ namespace Legacy.Zenkai
                                     (isCompare && operands.All(o => o.Kind is ValKind.Literal or ValKind.Call))
                                     || (insn.StepOpcode == 0x04 && operands.All(o => o.Kind is ValKind.Compare or ValKind.Call)));
                                 stack.Add(new Val(text, simple ? ValKind.Compare : ValKind.Other));
+                            }
+                            else if (arity == 0)
+                            {
+                                stack.Add(new Val(symbol, ValKind.Call));
                             }
                             else
                             {
@@ -570,9 +581,11 @@ namespace Legacy.Zenkai
                     // 0x03 (type-handler dispatch), 0x04-0x10 (stack ops), 0x14 (StackPop),
                     // 0x15-0x1A (StepTypePost_*), 0x1B (PushToAltStack): no source syntax yet.
                     case 0x03:
-                        offset++; // consumes a type-handler index byte
-                        result.Add(new RawInsn(start, offset, "stack", new List<long>(), StepOpcode: op));
-                        break;
+                        {
+                            byte idx = data[offset++]; // consumes a type-handler index byte
+                            result.Add(new RawInsn(start, offset, "stack", new List<long> { idx }, StepOpcode: op));
+                            break;
+                        }
                     case 0x15: case 0x16: case 0x17: case 0x18: case 0x19: case 0x1A:
                         // CONFIRMED via IDA 2026-09-16 (decompiled all six StepTypePost_*
                         // handlers at 0x8009131/0x8009161/0x8009191/0x80091BD/0x80091ED/0x8009225):
@@ -582,8 +595,10 @@ namespace Legacy.Zenkai
                         // previous `offset += 2` here (opcode-table byte + a SEPARATE type-handler
                         // byte) was wrong -- it ate one extra byte per StepTypePost_* instruction,
                         // silently desyncing every instruction after it for the rest of the script.
-                        offset += 1; // single opcode-table-index byte, reused for the type handler too
-                        result.Add(new RawInsn(start, offset, "stack", new List<long>(), StepOpcode: op));
+                        {
+                            byte idx = data[offset++]; // single opcode-table-index byte, reused for the type handler too
+                            result.Add(new RawInsn(start, offset, "stack", new List<long> { idx }, StepOpcode: op));
+                        }
                         break;
 
                     case 0x04: case 0x05: case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B:
