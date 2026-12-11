@@ -22,6 +22,10 @@ namespace DrGero.Rendering
     {
         private const int TableFieldOffset = 0x48;
         public const int MaxSlots = 896;
+        // GBA MapRenderer (0x0800501E) allocates a 0x1000-byte (4096 = 64 * 64) stack buffer per strip,
+        // and MapRenderer_InitSeqs (0x08005096) stores sequence states in a 16-slot IWRAM table (0x03000FF8..0x0300107C).
+        private const int MaxSeqFrames = 64;
+        private const int MaxSequences = 16;
 
         /// <summary>Atlas tile index per slot, decoded from the map's table.</summary>
         public static int[] ReadAtlasIndices(ROM rom, int mapOffset)
@@ -297,7 +301,7 @@ namespace DrGero.Rendering
             int needed = tileList.Count;
             int vramOffset = MaxSlots - needed;
 
-            // Split into 1-strip sequences of up to 255 tiles each
+            // Split into 1-strip sequences of up to 64 tiles each (0x0800501E 4KB stack buffer limit)
             rom.PushPosition(dstLayout + 0x0C);
             int oldSeqCount = rom.ReadInt();
             int oldSeqList = rom.ReadPointer();
@@ -305,9 +309,9 @@ namespace DrGero.Rendering
             var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
 
             int addedSeqs = 0;
-            for (int start = 0; start < needed; start += 255)
+            for (int start = 0; start < needed; start += MaxSeqFrames)
             {
-                int chunkCount = Math.Min(255, needed - start);
+                int chunkCount = Math.Min(MaxSeqFrames, needed - start);
                 byte[] rawTiles = new byte[chunkCount * 64];
                 for (int i = 0; i < chunkCount; i++)
                     Buffer.BlockCopy(tileList[start + i], 0, rawTiles, i * 64, 64);
@@ -561,7 +565,7 @@ namespace DrGero.Rendering
             int runStart = chosen[0], runCount = 1;
             for (int i = 1; i < chosen.Count; i++)
             {
-                if (chosen[i] == runStart + runCount && runCount < 255)
+                if (chosen[i] == runStart + runCount && runCount < MaxSeqFrames)
                 {
                     runCount++;
                 }
@@ -578,6 +582,8 @@ namespace DrGero.Rendering
             int oldSeqCount = rom.ReadInt();
             int oldSeqList = rom.ReadPointer();
             rom.PopPosition();
+            if (oldSeqCount + runs.Count > MaxSequences)
+                throw new InvalidOperationException($"This map would need {oldSeqCount + runs.Count} tile sequences, exceeding the GBA limit of {MaxSequences} (max {MaxSeqFrames} tiles per sequence). Use 'Smart PNG to BG Layers' with 'Replace old tileset' enabled, or fewer unique tiles.");
             var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
 
             var tileMap = new Dictionary<int, int>();
@@ -824,12 +830,41 @@ namespace DrGero.Rendering
                 }
             }
 
-            var freeSlots = new List<int>();
-            for (int s = MaxSlots - 1; s >= 1; s--)
-                if (!used[s]) freeSlots.Add(s);
+            rom.PushPosition(mapOffset + 0x0C);
+            int curSeqCount = rom.ReadInt();
+            rom.PopPosition();
+            int maxNewSeqs = Math.Max(0, MaxSequences - curSeqCount);
+
+            var allRuns = new List<List<int>>();
+            var curRun = new List<int>();
+            for (int s = 1; s < MaxSlots; s++)
+            {
+                if (!used[s])
+                {
+                    curRun.Add(s);
+                    if (curRun.Count == MaxSeqFrames)
+                    {
+                        allRuns.Add(curRun);
+                        curRun = new List<int>();
+                    }
+                }
+                else if (curRun.Count > 0)
+                {
+                    allRuns.Add(curRun);
+                    curRun = new List<int>();
+                }
+            }
+            if (curRun.Count > 0) allRuns.Add(curRun);
+
+            var freeSlots = allRuns
+                .OrderByDescending(r => r.Count)
+                .ThenByDescending(r => r[0])
+                .Take(maxNewSeqs)
+                .SelectMany(r => r)
+                .ToList();
 
             if (tileList.Count > 0 && freeSlots.Count == 0)
-                throw new InvalidOperationException("This map has no free VRAM tile slots left (all 1024 slots are used).");
+                throw new InvalidOperationException("This map has no free VRAM tile slots or sequence slots left (max 16 sequences / 896 tiles).");
 
             var notes = new List<string>();
             int mergedTiles = 0;
@@ -893,7 +928,7 @@ namespace DrGero.Rendering
                 int runStart = chosen[0], runCount = 1;
                 for (int i = 1; i < chosen.Count; i++)
                 {
-                    if (chosen[i] == runStart + runCount && runCount < 255)
+                    if (chosen[i] == runStart + runCount && runCount < MaxSeqFrames)
                     {
                         runCount++;
                     }
@@ -951,8 +986,8 @@ namespace DrGero.Rendering
                 rom.PatchInt32(mapOffset + 0x10, 0x08000000 | newSeqList);
             }
 
-            int needCols = Math.Max(1, (tilesW + 31) / 32);
-            int needRows = Math.Max(1, (tilesH + 31) / 32);
+            int baseNeedCols = Math.Max(1, (tilesW + 31) / 32);
+            int baseNeedRows = Math.Max(1, (tilesH + 31) / 32);
             int updatedLayers = 0;
             int updatedCells = 0;
 
@@ -971,6 +1006,8 @@ namespace DrGero.Rendering
                     continue;
                 }
 
+                int needCols = Math.Max(baseNeedCols, (tilesW * 8 + Math.Max(0, testEditor.OffX) + 255) / 256);
+                int needRows = Math.Max(baseNeedRows, (tilesH * 8 + Math.Max(0, testEditor.OffY) + 255) / 256);
                 EnsureLayerGrid(rom, game, mapOffset, l, needCols, needRows);
                 rom.PushPosition(mapOffset + 0x14 + l * 4);
                 int newLayerAddr = rom.ReadPointer();
