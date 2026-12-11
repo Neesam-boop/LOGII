@@ -103,6 +103,7 @@ namespace Legacy
         private readonly Button _flowViewBtn = new() { Text = "Sequence Flow (All Steps)", AutoSize = true, Dock = DockStyle.Left };
         private readonly Panel _sequenceFlowPanel = new() { Dock = DockStyle.Fill, AutoScroll = true, Visible = false, BackColor = Color.FromArgb(245, 247, 251), Padding = new Padding(10) };
         private bool _flowViewActive;
+        private readonly bool _visualSequenceOnly;
 
         private Step? _shown;
         private int _lastSelected = -1;
@@ -120,7 +121,8 @@ namespace Legacy
         public PayloadEditorForm(string title, List<Step> steps, bool rawScript, string? warning,
             Func<List<DialogSlot>?, byte[]?, (string? Error, int[]? EntryOffsets)> commit, byte[]? romForPreview = null, int layoutOffset = 0,
             Action<int, Action<int>>? openJumpTarget = null,
-            (int Mode, int FlagId, string? CustomLabel, Func<int, int, string?> Save)? conditionConfig = null)
+            (int Mode, int FlagId, string? CustomLabel, Func<int, int, string?> Save)? conditionConfig = null,
+            bool visualSequenceOnly = false)
         {
             _romForPreview = romForPreview;
             _openJumpTarget = openJumpTarget;
@@ -128,6 +130,7 @@ namespace Legacy
             _steps = steps;
             _rawScript = rawScript;
             _commit = commit;
+            _visualSequenceOnly = visualSequenceOnly;
 
             Text = title;
             StartPosition = FormStartPosition.CenterParent;
@@ -344,7 +347,7 @@ namespace Legacy
             _rightModeBar.Controls.Add(flowHint);
             _rightModeBar.Controls.Add(_flowViewBtn);
             _rightModeBar.Controls.Add(_stepViewBtn);
-            _rightModeBar.Visible = !rawScript;
+            _rightModeBar.Visible = !rawScript && !visualSequenceOnly;
             _stepViewBtn.Click += (_, _) => SetFlowView(false);
             _flowViewBtn.Click += (_, _) => SetFlowView(true);
             UpdateModeButtons();
@@ -354,7 +357,36 @@ namespace Legacy
             right.Controls.Add(_jumpPanel);
             right.Controls.Add(_info);
             right.Controls.Add(_sequenceFlowPanel);
-            if (!rawScript) right.Controls.Add(_rightModeBar);
+            if (visualSequenceOnly)
+            {
+                left.Visible = false;
+                _flowViewActive = true;
+                _sequenceFlowPanel.Visible = true;
+                _sequenceFlowPanel.Padding = new Padding(6);
+                if (!rawScript)
+                {
+                    var seqBar = new FlowLayoutPanel
+                    {
+                        Dock = DockStyle.Top,
+                        AutoSize = true,
+                        WrapContents = true,
+                        BackColor = Color.FromArgb(236, 241, 248),
+                        Padding = new Padding(4, 3, 4, 3),
+                    };
+                    var seqAddScript = new Button { Text = "+ Script", AutoSize = true };
+                    var seqAddMsg = new Button { Text = "+ Message", AutoSize = true };
+                    var seqAddEnd = new Button { Text = "+ End", AutoSize = true };
+                    seqAddScript.Click += (_, _) => AppendStepAtEnd(isScript: true);
+                    seqAddMsg.Click += (_, _) => AppendStepAtEnd(isScript: false);
+                    seqAddEnd.Click += (_, _) => AppendStepAtEnd(isScript: false, isEnd: true);
+                    seqBar.Controls.AddRange(new Control[] { seqAddScript, seqAddMsg, seqAddEnd });
+                    right.Controls.Add(seqBar);
+                }
+            }
+            else if (!rawScript)
+            {
+                right.Controls.Add(_rightModeBar);
+            }
 
             // ---- bottom bar ----
             var check = new Button { Text = "Compile check", Width = 110, Dock = DockStyle.Left };
@@ -374,6 +406,14 @@ namespace Legacy
                 _unlockScriptBtn.Visible = false;
                 SetStatus("Script unlocked for editing.", isError: false);
             };
+            if (visualSequenceOnly)
+            {
+                check.Visible = false;
+                cancel.Visible = false;
+                ok.Visible = false;
+                apply.Text = "Save to ROM";
+                apply.Width = 104;
+            }
             bar.Controls.Add(_status);
             bar.Controls.Add(_unlockScriptBtn);
             bar.Controls.Add(check);
@@ -390,10 +430,11 @@ namespace Legacy
                 var condBar = new FlowLayoutPanel
                 {
                     Dock = DockStyle.Top,
+                    AutoSize = visualSequenceOnly,
                     Height = 36,
-                    Padding = new Padding(8, 5, 8, 4),
+                    Padding = new Padding(6, 4, 6, 4),
                     BackColor = SystemColors.ControlLight,
-                    WrapContents = false,
+                    WrapContents = visualSequenceOnly,
                 };
                 _condMode.Items.AddRange(new object[]
                 {
@@ -893,47 +934,195 @@ namespace Legacy
             _sequenceFlowPanel.ResumeLayout();
         }
 
+        private void AppendStepAtEnd(bool isScript, bool isEnd = false)
+        {
+            CommitShown();
+            var before = _steps.ToList();
+            int at = _steps.Count;
+            if (at > 0 && _steps[at - 1].IsEnd) at--;
+            byte speaker = _steps.Take(at).LastOrDefault(s => !s.IsScript && !s.IsLocked)?.Character ?? 0;
+            _steps.Insert(at, new Step { IsScript = isScript, IsEnd = isEnd, Character = speaker, Highlighted = at > 0 && _steps[at - 1].Highlighted });
+            RenumberReturns(before);
+            _shown = null;
+            RebuildList(Math.Max(0, at));
+        }
+
+        private void MoveStepAt(int index, int delta)
+        {
+            int target = index + delta;
+            if (index < 0 || target < 0 || target >= _steps.Count) return;
+            CommitShown();
+            var before = _steps.ToList();
+            (_steps[index], _steps[target]) = (_steps[target], _steps[index]);
+            RenumberReturns(before);
+            _shown = null;
+            RebuildList(target);
+        }
+
+        private void RemoveStepAt(int index)
+        {
+            if (index < 0 || index >= _steps.Count) return;
+            CommitShown();
+            var before = _steps.ToList();
+            _steps.RemoveAt(index);
+            RenumberReturns(before);
+            _shown = null;
+            RebuildList(Math.Max(0, Math.Min(index, _steps.Count - 1)));
+        }
+
         private Control BuildScriptFlowCard(int stepIndex, Step st)
         {
-            var wrapper = new Panel { Dock = DockStyle.Top, Height = 94, Padding = new Padding(0, 0, 0, 6) };
-            var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
+            if (!_visualSequenceOnly)
+            {
+                var wrapper = new Panel { Dock = DockStyle.Top, Height = 94, Padding = new Padding(0, 0, 0, 6) };
+                var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
 
-            var header = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.FromArgb(224, 236, 252), Padding = new Padding(8, 3, 6, 3) };
-            var title = new Label
+                var header = new Panel { Dock = DockStyle.Top, Height = 28, BackColor = Color.FromArgb(224, 236, 252), Padding = new Padding(8, 3, 6, 3) };
+                var title = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    Text = $"Step #{stepIndex} · Script",
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(28, 72, 128),
+                };
+                var editBtn = new Button { Text = "Edit Script", AutoSize = true, Dock = DockStyle.Right };
+                editBtn.Click += (_, _) =>
+                {
+                    _list.SelectedIndex = stepIndex;
+                    SetFlowView(false);
+                };
+                header.Controls.Add(title);
+                header.Controls.Add(editBtn);
+
+                var lines = st.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(l => l.Trim())
+                    .Where(l => l.Length > 0 && !l.StartsWith("//"))
+                    .Take(3)
+                    .ToArray();
+                var preview = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    Padding = new Padding(8, 5, 8, 4),
+                    Font = new Font("Consolas", 8.5f),
+                    ForeColor = Color.FromArgb(40, 48, 60),
+                    Text = lines.Length > 0 ? string.Join(Environment.NewLine, lines) : "(empty script)",
+                };
+
+                card.Controls.Add(preview);
+                card.Controls.Add(header);
+                wrapper.Controls.Add(card);
+                return wrapper;
+            }
+
+            // Visual Sequence Mode: embed full interactive VisualScriptBuilder + optional Code view directly in the vertical flow
+            var vsWrapper = new Panel { Dock = DockStyle.Top, Height = 368, Padding = new Padding(0, 0, 0, 8) };
+            var vsCard = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.FromArgb(245, 249, 255) };
+            var vsHeader = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(220, 234, 252), Padding = new Padding(6, 3, 4, 3) };
+            var vsTitle = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = $"Step #{stepIndex} · Script",
+                Text = $"Step #{stepIndex} · Script Commands",
                 TextAlign = ContentAlignment.MiddleLeft,
-                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(28, 72, 128),
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(24, 68, 124),
             };
-            var editBtn = new Button { Text = "Edit Script", AutoSize = true, Dock = DockStyle.Right };
-            editBtn.Click += (_, _) =>
-            {
-                _list.SelectedIndex = stepIndex;
-                SetFlowView(false);
-            };
-            header.Controls.Add(title);
-            header.Controls.Add(editBtn);
 
-            var lines = st.Text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(l => l.Trim())
-                .Where(l => l.Length > 0 && !l.StartsWith("//"))
-                .Take(3)
-                .ToArray();
-            var preview = new Label
+            var vsBuilder = new VisualScriptBuilder
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(8, 5, 8, 4),
-                Font = new Font("Consolas", 8.5f),
-                ForeColor = Color.FromArgb(40, 48, 60),
-                Text = lines.Length > 0 ? string.Join(Environment.NewLine, lines) : "(empty script)",
+                ReturnKind = _visualBuilder.ReturnKind,
+                DescribeDialogueStep = FormatDialogueStepPreview,
+            };
+            var codeBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Vertical,
+                AcceptsReturn = true,
+                Font = new Font("Consolas", 9f),
+                Text = st.Text,
+                ReadOnly = st.ScriptReadOnly,
+                Visible = false,
             };
 
-            card.Controls.Add(preview);
-            card.Controls.Add(header);
-            wrapper.Controls.Add(card);
-            return wrapper;
+            vsBuilder.LoadFromCode(st.Text, _romForPreview, st.ScriptReadOnly, _layoutOffset);
+            bool showCode = vsBuilder.HasUnparsedCode;
+            codeBox.Visible = showCode;
+            vsBuilder.Visible = !showCode;
+
+            bool syncingCode = false;
+            vsBuilder.CodeChanged += (_, _) =>
+            {
+                if (syncingCode || st.ScriptReadOnly) return;
+                syncingCode = true;
+                st.Text = vsBuilder.GenerateCode();
+                codeBox.Text = st.Text;
+                RefreshListLabelsQuiet();
+                syncingCode = false;
+            };
+            codeBox.TextChanged += (_, _) =>
+            {
+                if (syncingCode || st.ScriptReadOnly) return;
+                syncingCode = true;
+                st.Text = codeBox.Text;
+                RefreshListLabelsQuiet();
+                syncingCode = false;
+            };
+
+            var toggleBtn = new Button { Text = showCode ? "Visual" : "Code", AutoSize = true, Dock = DockStyle.Right };
+            toggleBtn.Click += (_, _) =>
+            {
+                showCode = !showCode;
+                if (!showCode)
+                {
+                    syncingCode = true;
+                    vsBuilder.LoadFromCode(st.Text, _romForPreview, st.ScriptReadOnly, _layoutOffset);
+                    syncingCode = false;
+                }
+                codeBox.Visible = showCode;
+                vsBuilder.Visible = !showCode;
+                toggleBtn.Text = showCode ? "Visual" : "Code";
+            };
+
+            var btnRemove = new Button { Text = "×", Width = 26, Dock = DockStyle.Right, Enabled = !_rawScript };
+            var btnDown = new Button { Text = "▼", Width = 26, Dock = DockStyle.Right, Enabled = !_rawScript && stepIndex < _steps.Count - 1 };
+            var btnUp = new Button { Text = "▲", Width = 26, Dock = DockStyle.Right, Enabled = !_rawScript && stepIndex > 0 };
+            btnUp.Click += (_, _) => MoveStepAt(stepIndex, -1);
+            btnDown.Click += (_, _) => MoveStepAt(stepIndex, +1);
+            btnRemove.Click += (_, _) => RemoveStepAt(stepIndex);
+
+            vsHeader.Controls.Add(vsTitle);
+            vsHeader.Controls.Add(toggleBtn);
+            if (!_rawScript)
+            {
+                vsHeader.Controls.Add(btnUp);
+                vsHeader.Controls.Add(btnDown);
+                vsHeader.Controls.Add(btnRemove);
+            }
+
+            if (st.ScriptReadOnly)
+            {
+                var unlockBtn = new Button { Text = "Unlock", AutoSize = true, Dock = DockStyle.Right };
+                unlockBtn.Click += (_, _) =>
+                {
+                    st.ScriptReadOnly = false;
+                    codeBox.ReadOnly = false;
+                    vsBuilder.LoadFromCode(st.Text, _romForPreview, false, _layoutOffset);
+                    unlockBtn.Visible = false;
+                    SetStatus("Script unlocked for editing.", isError: false);
+                };
+                vsHeader.Controls.Add(unlockBtn);
+            }
+
+            var vsBody = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2) };
+            vsBody.Controls.Add(vsBuilder);
+            vsBody.Controls.Add(codeBox);
+
+            vsCard.Controls.Add(vsBody);
+            vsCard.Controls.Add(vsHeader);
+            vsWrapper.Controls.Add(vsCard);
+            return vsWrapper;
         }
 
         private Control BuildJumpFlowCard(int stepIndex, Step st)
@@ -962,26 +1151,28 @@ namespace Legacy
 
         private Control BuildInlineMessageCard(int stepIndex, Step st, bool indented)
         {
-            int leftIndent = indented ? 26 : 0;
-            var wrapper = new Panel { Dock = DockStyle.Top, Height = 204, Padding = new Padding(leftIndent, 0, 0, 8) };
+            int leftIndent = indented ? (_visualSequenceOnly ? 16 : 26) : 0;
+            int cardHeight = _visualSequenceOnly ? 366 : 204;
+            var wrapper = new Panel { Dock = DockStyle.Top, Height = cardHeight, Padding = new Padding(leftIndent, 0, 0, 8) };
             if (indented)
             {
+                int lineX = _visualSequenceOnly ? 7 : 12;
                 wrapper.Paint += (_, e) =>
                 {
                     using var pen = new Pen(Color.FromArgb(165, 190, 222), 2);
-                    e.Graphics.DrawLine(pen, 12, 0, 12, wrapper.Height - 8);
-                    e.Graphics.DrawLine(pen, 12, 18, 24, 18);
+                    e.Graphics.DrawLine(pen, lineX, 0, lineX, wrapper.Height - 8);
+                    e.Graphics.DrawLine(pen, lineX, 18, leftIndent - 2, 18);
                 };
             }
 
             var card = new Panel { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White };
-            var header = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(241, 246, 253), Padding = new Padding(8, 3, 6, 3) };
+            var header = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = Color.FromArgb(241, 246, 253), Padding = new Padding(6, 3, 4, 3) };
 
             string thenTxt = st.Next != null && _steps.Contains(st.Next) ? $"  (then step {_steps.IndexOf(st.Next)})" : "";
             var title = new Label
             {
                 AutoSize = false,
-                Width = 175,
+                Width = _visualSequenceOnly ? 165 : 175,
                 Dock = DockStyle.Left,
                 Text = $"Step #{stepIndex} · Message{thenTxt}",
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -992,14 +1183,115 @@ namespace Legacy
             var speakerCombo = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 205,
-                Dock = DockStyle.Left,
+                Width = _visualSequenceOnly ? 200 : 205,
+                Dock = _visualSequenceOnly ? DockStyle.Top : DockStyle.Left,
                 Margin = new Padding(4, 1, 4, 1),
             };
             foreach (var item in _speakerCombo.Items)
                 speakerCombo.Items.Add(item);
             if (st.Character < speakerCombo.Items.Count)
                 speakerCombo.SelectedIndex = st.Character;
+
+            var portraitBox = new PictureBox
+            {
+                Size = new Size(48, 48),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = Color.FromArgb(24, 32, 48),
+                Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon(),
+            };
+
+            var miniPreview = new DialogPreviewControl(scale: 1);
+            void RefreshMiniPreview()
+            {
+                var p = GetPortrait(st.Character);
+                string sub = DialogPreview.PreviewSubstitutedText(st.Text, st.ArgScript);
+                miniPreview.SetContent(st.Character, st.Position, st.Center, sub, p.Image);
+            }
+            RefreshMiniPreview();
+
+            var msgBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ScrollBars = ScrollBars.Vertical,
+                AcceptsReturn = true,
+                Font = new Font("Consolas", 9.5f),
+                Text = st.Text,
+            };
+
+            if (_visualSequenceOnly)
+            {
+                var btnRemove = new Button { Text = "×", Width = 26, Dock = DockStyle.Right };
+                var btnDown = new Button { Text = "▼", Width = 26, Dock = DockStyle.Right, Enabled = stepIndex < _steps.Count - 1 };
+                var btnUp = new Button { Text = "▲", Width = 26, Dock = DockStyle.Right, Enabled = stepIndex > 0 };
+                btnUp.Click += (_, _) => MoveStepAt(stepIndex, -1);
+                btnDown.Click += (_, _) => MoveStepAt(stepIndex, +1);
+                btnRemove.Click += (_, _) => RemoveStepAt(stepIndex);
+
+                header.Controls.Add(title);
+                header.Controls.Add(btnUp);
+                header.Controls.Add(btnDown);
+                header.Controls.Add(btnRemove);
+
+                var topMeta = new Panel { Dock = DockStyle.Top, Height = 58, Padding = new Padding(6, 4, 6, 4) };
+                portraitBox.Location = new Point(6, 4);
+                var metaRight = new Panel { Dock = DockStyle.Fill, Padding = new Padding(60, 0, 0, 0) };
+                var posRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 26, WrapContents = false, Margin = new Padding(0) };
+                var posCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+                posCombo.Items.AddRange(new object[] { "Auto (engine)", "Top (Y 40)", "Middle (Y 80)", "Bottom (Y 120)" });
+                posCombo.SelectedIndex = Math.Clamp((int)st.Position, 0, 3);
+                var centerChk = new CheckBox { Text = "Centre (^)", AutoSize = true, Checked = st.Center, Margin = new Padding(6, 4, 0, 0) };
+                posRow.Controls.Add(posCombo);
+                posRow.Controls.Add(centerChk);
+
+                metaRight.Controls.Add(posRow);
+                metaRight.Controls.Add(speakerCombo);
+                topMeta.Controls.Add(portraitBox);
+                topMeta.Controls.Add(metaRight);
+
+                var previewHost = new Panel { Dock = DockStyle.Bottom, Height = 168, Padding = new Padding(0, 4, 0, 2) };
+                miniPreview.Anchor = AnchorStyles.Top;
+                miniPreview.Location = new Point(Math.Max(4, (previewHost.Width - miniPreview.Width) / 2), 4);
+                previewHost.Resize += (_, _) => miniPreview.Left = Math.Max(4, (previewHost.Width - miniPreview.Width) / 2);
+                previewHost.Controls.Add(miniPreview);
+
+                var msgWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 2, 6, 2) };
+                msgWrap.Controls.Add(msgBox);
+
+                msgBox.TextChanged += (_, _) =>
+                {
+                    st.Text = msgBox.Text;
+                    RefreshMiniPreview();
+                    RefreshListLabelsQuiet();
+                };
+                speakerCombo.SelectedIndexChanged += (_, _) =>
+                {
+                    if (speakerCombo.SelectedIndex < 0) return;
+                    st.Character = (byte)speakerCombo.SelectedIndex;
+                    portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
+                    RefreshMiniPreview();
+                    RefreshListLabelsQuiet();
+                };
+                posCombo.SelectedIndexChanged += (_, _) =>
+                {
+                    if (posCombo.SelectedIndex < 0) return;
+                    st.Position = (BoxPosition)posCombo.SelectedIndex;
+                    RefreshMiniPreview();
+                };
+                centerChk.CheckedChanged += (_, _) =>
+                {
+                    st.Center = centerChk.Checked;
+                    RefreshMiniPreview();
+                };
+
+                card.Controls.Add(msgWrap);
+                card.Controls.Add(previewHost);
+                card.Controls.Add(topMeta);
+                card.Controls.Add(header);
+                wrapper.Controls.Add(card);
+                return wrapper;
+            }
 
             var fullEditBtn = new Button { Text = "Full Editor", AutoSize = true, Dock = DockStyle.Right };
             fullEditBtn.Click += (_, _) =>
@@ -1014,17 +1306,8 @@ namespace Legacy
 
             var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6) };
 
-            // Left: portrait icon + speaker ID
             var iconCol = new Panel { Dock = DockStyle.Left, Width = 64 };
-            var portraitBox = new PictureBox
-            {
-                Size = new Size(48, 48),
-                Location = new Point(6, 4),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Color.FromArgb(24, 32, 48),
-                Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon(),
-            };
+            portraitBox.Location = new Point(6, 4);
             var idLabel = new Label
             {
                 Location = new Point(2, 56),
@@ -1037,33 +1320,12 @@ namespace Legacy
             iconCol.Controls.Add(portraitBox);
             iconCol.Controls.Add(idLabel);
 
-            // Right: live 1x GBA dialogue box preview (240x160)
             var previewCol = new Panel { Dock = DockStyle.Right, Width = 248, Padding = new Padding(6, 0, 0, 0) };
-            var miniPreview = new DialogPreviewControl(scale: 1) { Location = new Point(6, 0) };
-            void RefreshMiniPreview()
-            {
-                var p = GetPortrait(st.Character);
-                string sub = DialogPreview.PreviewSubstitutedText(st.Text, st.ArgScript);
-                miniPreview.SetContent(st.Character, st.Position, st.Center, sub, p.Image);
-            }
-            RefreshMiniPreview();
+            miniPreview.Location = new Point(6, 0);
             previewCol.Controls.Add(miniPreview);
 
-            // Center: actual editable message text
-            var msgBox = new TextBox
-            {
-                Dock = DockStyle.Fill,
-                Multiline = true,
-                ScrollBars = ScrollBars.Vertical,
-                AcceptsReturn = true,
-                Font = new Font("Consolas", 9.5f),
-                Text = st.Text,
-            };
-
-            bool cardUpdating = false;
             msgBox.TextChanged += (_, _) =>
             {
-                if (cardUpdating) return;
                 st.Text = msgBox.Text;
                 if (_shown == st && _messagePanel.Visible)
                 {
@@ -1078,7 +1340,7 @@ namespace Legacy
 
             speakerCombo.SelectedIndexChanged += (_, _) =>
             {
-                if (cardUpdating || speakerCombo.SelectedIndex < 0) return;
+                if (speakerCombo.SelectedIndex < 0) return;
                 st.Character = (byte)speakerCombo.SelectedIndex;
                 portraitBox.Image = GetPortrait(st.Character).Image ?? GetFallbackMessageIcon();
                 idLabel.Text = $"ID {st.Character}\r\n{st.Position}";

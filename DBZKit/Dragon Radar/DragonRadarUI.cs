@@ -2470,6 +2470,216 @@ namespace Dragon_Radar
             sidebarTabControl.Controls.Add(_mapScriptsTabPage);
         }
 
+        private TabPage? _visualScriptTabPage;
+        private string? _loadedVisualScriptKey;
+        private bool _visualScriptCommitting;
+
+        private void BuildVisualScriptTab()
+        {
+            _visualScriptTabPage = new TabPage("Visual Script") { Padding = new Padding(0) };
+            sidebarTabControl.Controls.Add(_visualScriptTabPage);
+            sidebarTabControl.SelectedIndexChanged += (_, _) =>
+            {
+                if (sidebarTabControl.SelectedTab == _visualScriptTabPage)
+                    LoadSelectedIntoVisualScriptTab();
+            };
+            ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map to automatically load its Visual Script.");
+        }
+
+        private void ShowVisualScriptMessage(string text)
+        {
+            if (_visualScriptTabPage == null) return;
+            _loadedVisualScriptKey = null;
+            while (_visualScriptTabPage.Controls.Count > 0)
+                _visualScriptTabPage.Controls[0].Dispose();
+            _visualScriptTabPage.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Text = text,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(16),
+                ForeColor = Color.DimGray,
+                Font = new Font("Segoe UI", 9.5f),
+            });
+        }
+
+        private void LoadSelectedIntoVisualScriptTab(bool forceReload = false)
+        {
+            if (_visualScriptTabPage == null || _visualScriptCommitting) return;
+            if (_rom == null || _selectedIndex < 0 || _selectedIndex >= _currentEntities.Count)
+            {
+                ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map to automatically load its Visual Script.");
+                return;
+            }
+
+            if (!MaterializeSelected()) return;
+            var entity = _currentEntities[_selectedIndex];
+            string title = DescribeEntityAt(_selectedIndex);
+            string? kind = null;
+            int field = 0;
+            int? condField = null;
+            bool forceDialogue = false;
+
+            switch (entity.Kind)
+            {
+                case EntityKind.Trigger when ReadDoorWarp(entity) != null:
+                    ShowVisualScriptMessage("Door warps use a destination map and coordinates instead of a script.\r\nUse the Properties tab to edit this warp.");
+                    return;
+
+                case EntityKind.Trigger when IsSavePoint(entity):
+                    if (SavePointDialogField() is not { } saveField)
+                    {
+                        ShowVisualScriptMessage("Save point dialogue offset could not be located in this ROM.");
+                        return;
+                    }
+                    kind = "trigger";
+                    field = saveField;
+                    title = "Save Point Dialogue (shared)";
+                    break;
+
+                case EntityKind.Trigger:
+                case EntityKind.Object:
+                    {
+                        var payload = entity.Kind == EntityKind.Trigger ? ResolveTriggerScriptPayload(entity) : ResolveObjectScriptPayload(entity);
+                        if (payload == null)
+                        {
+                            ShowVisualScriptMessage("This entity has no script or dialogue payload yet (or hasn't been saved into the ROM).");
+                            return;
+                        }
+                        kind = entity.Kind == EntityKind.Trigger ? "trigger" : "object";
+                        field = payload.Value.PayloadFieldOffset;
+                        if (entity.Kind == EntityKind.Trigger && IsMainListTrigger(entity) && entity.SourceAddress > 0)
+                            condField = entity.SourceAddress;
+                        break;
+                    }
+
+                case EntityKind.Item:
+                    if (entity.SourceAddress <= 0)
+                    {
+                        ShowVisualScriptMessage("Save this item into the ROM first to edit its script.");
+                        return;
+                    }
+                    kind = "trigger";
+                    field = entity.SourceAddress + 0xC;
+                    break;
+
+                case EntityKind.Character:
+                    if (entity.SourceAddress <= 0)
+                    {
+                        ShowVisualScriptMessage("Save this NPC into the ROM first to edit its script or dialogue.");
+                        return;
+                    }
+                    if (IsTalkableNpc(entity))
+                    {
+                        kind = "dialog";
+                        field = entity.SourceAddress + 0xC;
+                        forceDialogue = true;
+                    }
+                    else
+                    {
+                        kind = "npc";
+                        field = entity.SourceAddress + 4;
+                    }
+                    break;
+
+                case EntityKind.Enemy:
+                    {
+                        int actionObj = entity.SourceAddress == 0 ? 0 : EnemyRecords.ActionObject(_rom, entity.SourceAddress);
+                        if (actionObj <= 0 || actionObj + 8 > _rom.Length)
+                        {
+                            ShowVisualScriptMessage("This enemy has no action script payload.");
+                            return;
+                        }
+                        kind = "enemy";
+                        field = actionObj + 4;
+                        break;
+                    }
+            }
+
+            if (kind == null || field <= 0)
+            {
+                ShowVisualScriptMessage("Select a trigger, object, item, or NPC on the map to edit its Visual Script.");
+                return;
+            }
+
+            string key = $"{_currentMapOffset}:{entity.Kind}:{entity.SourceAddress}:{field}:{kind}";
+            if (!forceReload && key == _loadedVisualScriptKey && _visualScriptTabPage.Controls.OfType<Form>().Any())
+                return;
+
+            try
+            {
+                var form = Legacy.MicroEditor.CreateEditorForm(
+                    _rom,
+                    kind,
+                    field,
+                    title,
+                    _currentMapOffset,
+                    condField,
+                    forceDialogue,
+                    null,
+                    onCommitted: () =>
+                    {
+                        _visualScriptCommitting = true;
+                        try
+                        {
+                            _dirty = true;
+                            RescanQuestsAndFlags();
+                            RefreshMapKeepingPending();
+                            statusLabel.Text = $"Saved Visual Script changes at {DateTime.Now:T} (unsaved ROM).";
+                        }
+                        finally
+                        {
+                            _visualScriptCommitting = false;
+                        }
+                    },
+                    visualSequenceOnly: true);
+
+                if (form == null)
+                {
+                    ShowVisualScriptMessage("Could not load a visual script for the selected entity.");
+                    return;
+                }
+
+                while (_visualScriptTabPage.Controls.Count > 0)
+                    _visualScriptTabPage.Controls[0].Dispose();
+
+                var topBar = new Panel
+                {
+                    Dock = DockStyle.Top,
+                    Height = 30,
+                    BackColor = Color.FromArgb(226, 234, 246),
+                    Padding = new Padding(8, 3, 6, 3),
+                };
+                var lbl = new Label
+                {
+                    Dock = DockStyle.Fill,
+                    Text = title,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(28, 56, 96),
+                    AutoEllipsis = true,
+                };
+                var wideBtn = new Button { Text = "Wide View", AutoSize = true, Dock = DockStyle.Right };
+                wideBtn.Click += (_, _) => EditSelectedPayload();
+                topBar.Controls.Add(lbl);
+                topBar.Controls.Add(wideBtn);
+
+                form.TopLevel = false;
+                form.FormBorderStyle = FormBorderStyle.None;
+                form.MinimumSize = Size.Empty;
+                form.Dock = DockStyle.Fill;
+
+                _visualScriptTabPage.Controls.Add(form);
+                _visualScriptTabPage.Controls.Add(topBar);
+                form.Show();
+                _loadedVisualScriptKey = key;
+            }
+            catch (Exception ex)
+            {
+                ShowVisualScriptMessage($"Could not load Visual Script:\r\n{ex.Message}");
+            }
+        }
+
         private void BuildMapScriptsMenu()
         {
             _mapNameScriptItem.Click += (_, _) => EditMapScript(MapNameScriptOffset);
@@ -2480,6 +2690,7 @@ namespace Dragon_Radar
             _mapScriptsButton.DropDownItems.AddRange([_mapNameScriptItem, _musicScriptItem, _variationScriptItem, _enterScriptItem, _leaveScriptItem, new ToolStripSeparator(), _mode5JumpsMenu]);
             _mapScriptsButton.ToolTipText = "The scripts this map runs for map name, music, variation selection, entering, and leaving";
             BuildMapScriptsTab();
+            BuildVisualScriptTab();
             int addTrigIdx = viewportToolStrip.Items.IndexOf(toolStrip_AddTrigger);
             _addSavePointButton.Click += toolStrip_AddSavePoint_Click;
             _addScouterLogButton.Click += toolStrip_AddScouterLog_Click;
@@ -6993,6 +7204,8 @@ namespace Dragon_Radar
                 _previewCommandCombo.Visible = _previewCommandCombo.Items.Count > 0;
             if (_previewScriptButton != null && !_previewRunning)
                 _previewScriptButton.Enabled = previewSteps.Count > 0 || editScriptButton.Enabled || editDialogueButton.Enabled;
+            if (_visualScriptTabPage != null && sidebarTabControl.SelectedTab == _visualScriptTabPage)
+                LoadSelectedIntoVisualScriptTab();
         }
 
         private void ReorderPropertiesTabPanels(bool isEnemy)

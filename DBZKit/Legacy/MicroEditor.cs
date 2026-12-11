@@ -52,7 +52,7 @@ namespace Legacy
                 Application.Run(form);
         }
 
-        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, string? focus = null, Action? onCommitted = null)
+        public static Form? CreateEditorForm(ROM rom, string kind, int field, string title, int layoutOffset = 0, int? condField = null, bool forceDialogue = false, string? focus = null, Action? onCommitted = null, bool visualSequenceOnly = false)
         {
 
             static string MakeConditionEditable(string text)
@@ -502,7 +502,7 @@ namespace Legacy
                 });
             }
 
-            return new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig);
+            return new PayloadEditorForm(title, steps, rawScript, warning, Commit, rom.ToArray(), layoutOffset, OpenJumpTarget, condConfig, visualSequenceOnly);
         }
     }
 }
