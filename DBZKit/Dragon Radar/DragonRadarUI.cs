@@ -172,6 +172,7 @@ namespace Dragon_Radar
         private Button _copyTileStampButton = null!;
         private CheckBox _pasteTileStampCheck = null!;
         private ComboBox _stampModeCombo = null!;
+        private readonly CheckBox[] _stampBgChecks = new CheckBox[4];
         private Button _saveStampButton = null!, _deleteStampButton = null!;
         private ComboBox _savedStampsCombo = null!;
         private PictureBox _savedStampPreviewBox = null!;
@@ -734,8 +735,21 @@ namespace Dragon_Radar
                 mapPictureBox.Cursor = Cursors.Cross;
                 statusLabel.Text = "Copy tile area: drag a rectangle over the tiles to copy (Esc to cancel).";
             };
-            _stampModeCombo = Combo(145, "How Copy/Paste tiles maps BG0–BG3: All layers keeps BG0..BG3 separate; Into selected BG flattens into the Layer dropdown; Only selected BG copies & pastes only the Layer dropdown.",
-                "All BG0–BG3", "Into selected BG", "Only selected BG");
+            _stampModeCombo = Combo(145, "How Copy/Paste tiles maps Stamp BGs: Keep checked BGs keeps each checked BG0–BG3 layer separate; Into selected BG flattens checked BGs into the Layer dropdown; Only selected BG copies & pastes only the Layer dropdown.",
+                "Keep checked BGs", "Into selected BG", "Only selected BG");
+            for (int l = 0; l < 4; l++)
+            {
+                var bgChk = new CheckBox
+                {
+                    Text = $"BG{l}",
+                    Appearance = Appearance.Button,
+                    AutoSize = true,
+                    Checked = true,
+                    Margin = new Padding(2, 2, 2, 2),
+                };
+                tips.SetToolTip(bgChk, $"Include BG{l} when copying, pasting, and saving tile stamps.");
+                _stampBgChecks[l] = bgChk;
+            }
             _saveStampButton = new Button { Text = "Save stamp...", AutoSize = true, Enabled = false, Margin = new Padding(3, 2, 3, 2) };
             tips.SetToolTip(_saveStampButton, "Save the copied tile area with a name (e.g. Tree, Door) so you can reuse it across sessions.");
             _saveStampButton.Click += (_, _) => SaveCurrentTileStamp();
@@ -881,6 +895,7 @@ namespace Dragon_Radar
                 _filterLayerTilesCheck,
                 Row(_copyTileStampButton, _pasteTileStampCheck, _saveStampButton),
                 Row(Caption("Stamp"), _stampModeCombo),
+                Row(Caption("Stamp BGs"), _stampBgChecks[0], _stampBgChecks[1], _stampBgChecks[2], _stampBgChecks[3]),
                 Row(Caption("Saved"), _savedStampsCombo, _deleteStampButton),
                 Row(Caption("Preview"), _savedStampPreviewBox),
                 Caption("Tiles from map (Zone / Area)"),
@@ -5233,7 +5248,13 @@ namespace Dragon_Radar
             string name = nameBox.Text.Trim();
             if (string.IsNullOrEmpty(name)) return;
 
-            var cells = _copiedTileStamp.Cells
+            var filteredCells = _copiedTileStamp.Cells
+                .Where(kv => _stampBgChecks[kv.Key.Layer] == null || _stampBgChecks[kv.Key.Layer].Checked)
+                .ToList();
+            if (filteredCells.Count == 0)
+                filteredCells = _copiedTileStamp.Cells.ToList();
+
+            var cells = filteredCells
                 .Select(kv => new SavedTileStampCell(
                     kv.Key.Layer, kv.Key.Cx, kv.Key.Cy,
                     kv.Value.AtlasIndex, kv.Value.Flags,
@@ -5254,8 +5275,17 @@ namespace Dragon_Radar
             if (_savedStampsCombo.SelectedItem is not SavedTileStamp saved) return;
 
             var cells = new Dictionary<(int Layer, int Cx, int Cy), StampCell>();
+            var presentLayers = new HashSet<int>();
             foreach (var c in saved.Cells)
+            {
                 cells[(c.Layer, c.Cx, c.Cy)] = new StampCell(c.AtlasIndex, c.Flags, c.RawSlot, c.SourceMapOffset, c.AnimStripPtr, c.AnimFrameOffset);
+                presentLayers.Add(c.Layer);
+            }
+            if (presentLayers.Count > 0)
+            {
+                for (int l = 0; l < 4; l++)
+                    if (_stampBgChecks[l] != null) _stampBgChecks[l].Checked = presentLayers.Contains(l);
+            }
 
             Bitmap? preview = null;
             if (_rom != null && _game != null)
@@ -5318,8 +5348,15 @@ namespace Dragon_Radar
             int minLayer = stampMode == 2 ? activeLayer : 0;
             int maxLayer = stampMode == 2 ? activeLayer : 3;
 
+            if (stampMode != 2 && Enumerable.Range(0, 4).All(l => _stampBgChecks[l] != null && !_stampBgChecks[l].Checked))
+            {
+                statusLabel.Text = "Check at least one Stamp BG layer (BG0–BG3) to copy.";
+                return;
+            }
+
             for (int layer = minLayer; layer <= maxLayer; layer++)
             {
+                if (stampMode != 2 && _stampBgChecks[layer] != null && !_stampBgChecks[layer].Checked) continue;
                 var editor = GetTileEditor(layer);
                 if (editor == null) continue;
                 for (int cy = 0; cy < rows; cy++)
@@ -5384,7 +5421,8 @@ namespace Dragon_Radar
             _pasteTileStampCheck.Checked = true;
             int animCount = cells.Values.Count(c => c.IsAnimated);
             string animNote = animCount > 0 ? $", {animCount} animated" : "";
-            statusLabel.Text = $"Copied {cols}x{rows} tile stamp ({cells.Count} layer tiles{animNote}) -- click on any map to paste (Esc to stop).";
+            string layerNote = string.Join("+", cells.Keys.Select(k => k.Layer).Distinct().OrderBy(l => l).Select(l => $"BG{l}"));
+            statusLabel.Text = $"Copied {cols}x{rows} tile stamp ({layerNote}: {cells.Count} tiles{animNote}) -- click on any map to paste (Esc to stop).";
         }
 
         private void PasteTileStampAt(Point p)
@@ -5405,10 +5443,15 @@ namespace Dragon_Radar
             int stampMode = _stampModeCombo?.SelectedIndex ?? 0;
             int targetSingleLayer = Math.Clamp(_paintLayerCombo.SelectedIndex, 0, 3);
 
+            var checkedMask = Enumerable.Range(0, 4).Select(l => _stampBgChecks[l]?.Checked ?? true).ToArray();
+            bool anyChecked = checkedMask.Any(x => x);
+
             IEnumerable<KeyValuePair<(int Layer, int Cx, int Cy), StampCell>> toWrite;
             if (stampMode == 0)
             {
-                toWrite = _copiedTileStamp.Cells;
+                toWrite = anyChecked
+                    ? _copiedTileStamp.Cells.Where(kv => checkedMask[kv.Key.Layer])
+                    : _copiedTileStamp.Cells;
             }
             else
             {
@@ -5416,6 +5459,7 @@ namespace Dragon_Radar
                 var flattened = new Dictionary<(int Layer, int Cx, int Cy), StampCell>();
                 foreach (var kv in _copiedTileStamp.Cells.OrderBy(k => k.Key.Layer))
                 {
+                    if (stampMode == 1 && anyChecked && !checkedMask[kv.Key.Layer]) continue;
                     var key = (targetSingleLayer, kv.Key.Cx, kv.Key.Cy);
                     if (!flattened.ContainsKey(key))
                         flattened[key] = kv.Value;
