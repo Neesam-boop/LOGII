@@ -34,6 +34,7 @@ namespace Dragon_Radar
         private readonly CheckBox[] _previewLayerChecks = new CheckBox[4];
         private CheckBox _livePreviewCheck = null!;
         private CheckBox _clearUnassignedCheck = null!;
+        private CheckBox _replaceTilesetCheck = null!;
         private ComboBox _zoomCombo = null!;
         private Panel _canvasPanel = null!;
         private BufferedCanvas _canvas = null!;
@@ -61,6 +62,7 @@ namespace Dragon_Radar
         public Bitmap ImportedBitmap => _sourceBmp;
         public int[,] LayerAssignments => _assignments;
         public bool ClearUnassignedOnTouchedLayers => _clearUnassignedCheck.Checked;
+        public bool ReplaceOldTileset => _replaceTilesetCheck.Checked;
 
         public SmartPngImporterForm(Bitmap initialBitmap, ROM rom, Game game, int mapOffset)
         {
@@ -215,15 +217,23 @@ namespace Dragon_Radar
             _canvas.MouseUp += Canvas_MouseUp;
             _canvasPanel.Controls.Add(_canvas);
 
-            var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 64, Padding = new Padding(10, 6, 10, 6) };
+            var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 82, Padding = new Padding(10, 6, 10, 6) };
             _statusLabel = new Label { Dock = DockStyle.Top, Height = 22, Text = "Drag on the image to assign 8x8 tile regions to BG0–BG3 (right-drag unassigns)." };
             _clearUnassignedCheck = new CheckBox
             {
-                Text = "Clear existing tiles outside assigned regions on modified layers",
+                Text = "Replace old map tiles on modified layers (clear unassigned cells)",
                 AutoSize = true,
-                Location = new Point(10, 32),
-                Checked = false,
+                Location = new Point(10, 30),
+                Checked = true,
             };
+            _replaceTilesetCheck = new CheckBox
+            {
+                Text = "Replace old tileset (free up to 1,023 VRAM slots for new tiles)",
+                AutoSize = true,
+                Location = new Point(10, 54),
+                Checked = true,
+            };
+            _replaceTilesetCheck.CheckedChanged += (_, _) => UpdateStatus();
             _applyButton = new Button
             {
                 Text = "Apply to Map",
@@ -242,7 +252,7 @@ namespace Dragon_Radar
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 Location = new Point(bottomBar.Width - 102, 28),
             };
-            bottomBar.Controls.AddRange([_statusLabel, _clearUnassignedCheck, _applyButton, cancelBtn]);
+            bottomBar.Controls.AddRange([_statusLabel, _clearUnassignedCheck, _replaceTilesetCheck, _applyButton, cancelBtn]);
 
             Controls.Add(_canvasPanel);
             Controls.Add(topBar);
@@ -450,8 +460,9 @@ namespace Dragon_Radar
             int totalAssigned = counts.Sum();
             _applyButton.Enabled = totalAssigned > 0;
             string prefix = string.IsNullOrEmpty(hoverPrefix) ? "" : hoverPrefix + " | ";
+            int availSlots = _replaceTilesetCheck != null && _replaceTilesetCheck.Checked ? 1023 : _freeVramSlots;
             _statusLabel.Text = $"{prefix}PNG: {_sourceBmp.Width}x{_sourceBmp.Height} ({_tilesW}x{_tilesH} tiles) | " +
-                                $"BG0:{counts[0]} BG1:{counts[1]} BG2:{counts[2]} BG3:{counts[3]} | Free VRAM slots: {_freeVramSlots}";
+                                $"BG0:{counts[0]} BG1:{counts[1]} BG2:{counts[2]} BG3:{counts[3]} | Free VRAM slots: {availSlots}";
         }
 
         protected override void Dispose(bool disposing)

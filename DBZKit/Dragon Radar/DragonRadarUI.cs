@@ -9723,7 +9723,8 @@ namespace Dragon_Radar
                     _currentMapOffset,
                     form.ImportedBitmap,
                     form.LayerAssignments,
-                    form.ClearUnassignedOnTouchedLayers);
+                    form.ClearUnassignedOnTouchedLayers,
+                    form.ReplaceOldTileset);
 
                 _tileEditors.Clear();
                 _dirty = true;

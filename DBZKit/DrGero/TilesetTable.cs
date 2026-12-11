@@ -657,7 +657,8 @@ namespace DrGero.Rendering
             int mapOffset,
             Bitmap pngBitmap,
             int[,] layerAssignment,
-            bool clearUnassignedOnTouchedLayers = false)
+            bool clearUnassignedOnTouchedLayers = false,
+            bool replaceOldTileset = false)
         {
             if (mapOffset <= 0) throw new ArgumentOutOfRangeException(nameof(mapOffset));
             int tilesW = layerAssignment.GetLength(0);
@@ -755,6 +756,57 @@ namespace DrGero.Rendering
 
             if (!layerTouched.Any(x => x))
                 throw new InvalidOperationException("No regions were assigned to BG0–BG3.");
+
+            if (replaceOldTileset)
+            {
+                // Keep only static slots still referenced by untouched editable layers; if none, free all 1..1023.
+                int maxKeepStatic = 0;
+                bool anyUntouchedAnim = false;
+                var animSeqs = ReadAnimatedSequences(rom, mapOffset);
+                int curStaticCount = ReadAtlasIndices(rom, mapOffset).Length;
+
+                for (int l = 0; l < 4; l++)
+                {
+                    if (layerTouched[l]) continue;
+                    rom.PushPosition(mapOffset + 0x14 + l * 4);
+                    int lAddr = rom.ReadPointer();
+                    rom.PopPosition();
+                    var ed = TileLayerEditor.Open(rom, lAddr, game);
+                    if (ed == null) continue;
+
+                    ushort[] flat = ed.ExportAll();
+                    foreach (ushort entry in flat)
+                    {
+                        int slot = entry & 0x3FF;
+                        if (slot == 0) continue;
+                        if (slot < curStaticCount)
+                            maxKeepStatic = Math.Max(maxKeepStatic, slot);
+                        else
+                            anyUntouchedAnim = true;
+                    }
+                }
+
+                // Shrink static tileset table to (maxKeepStatic + 1) entries (minimum 1 entry = blank slot 0)
+                byte[] oldTable = ReadTable(rom, mapOffset);
+                int keepEntries = Math.Max(1, Math.Min(oldTable.Length / 2, maxKeepStatic + 1));
+                byte[] newTable = new byte[keepEntries * 2];
+                if (maxKeepStatic > 0 && oldTable.Length >= newTable.Length)
+                    Array.Copy(oldTable, 0, newTable, 0, newTable.Length);
+
+                byte[] tableBlob = new byte[8 + newTable.Length];
+                BitConverter.GetBytes(0).CopyTo(tableBlob, 0);
+                BitConverter.GetBytes(newTable.Length).CopyTo(tableBlob, 4);
+                newTable.CopyTo(tableBlob, 8);
+                int newTableAddr = rom.AllocateFreeSpace(tableBlob.Length);
+                rom.WriteBytesAt(newTableAddr, tableBlob);
+                rom.PatchInt32(mapOffset + TableFieldOffset, 0x08000000 | newTableAddr);
+
+                if (!anyUntouchedAnim && animSeqs.Count > 0)
+                {
+                    rom.PatchInt32(mapOffset + 0x0C, 0);
+                    rom.PatchInt32(mapOffset + 0x10, 0);
+                }
+            }
 
             // Check free VRAM slots
             bool[] used = new bool[MaxSlots];
