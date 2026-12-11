@@ -162,7 +162,7 @@ namespace Dragon_Radar
                     var csv = new StringBuilder(mapTilesW * mapTilesH * 4);
                     for (int ty = 0; ty < mapTilesH; ty++)
                     {
-                        if (ty > 0) csv.AppendLine();
+                        if (ty > 0) csv.Append(",\n");
                         for (int tx = 0; tx < mapTilesW; tx++)
                         {
                             if (tx > 0) csv.Append(',');
@@ -227,7 +227,7 @@ namespace Dragon_Radar
                 var colCsv = new StringBuilder(mapTilesW * mapTilesH * 4);
                 for (int ty = 0; ty < mapTilesH; ty++)
                 {
-                    if (ty > 0) colCsv.AppendLine();
+                    if (ty > 0) colCsv.Append(",\n");
                     for (int tx = 0; tx < mapTilesW; tx++)
                     {
                         if (tx > 0) colCsv.Append(',');
