@@ -437,8 +437,6 @@ namespace Dragon_Radar
             {
                 if (entry.Zone == 0xFF && entry.Area == 0xFF) continue;
                 var layouts = getMapLayouts(entry);
-                if (layouts.Count == 0 && entry.VariationOffset > 0)
-                    layouts.Add(entry.VariationOffset);
 
                 for (int v = 0; v < layouts.Count; v++)
                 {
