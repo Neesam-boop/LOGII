@@ -314,7 +314,8 @@ namespace Dragon_Radar
         // to its atlas tile (source map's slot table) and then to a slot in THIS map's table,
         // adding one if needed (TilesetTable.EnsureAtlasTile).
         private ComboBox _tileSourceCombo = null!;
-        private Button _importCustomTilesetButton = null!; // every map by Zone/Area; the item index is the map index
+        private Button _importCustomTilesetButton = null!;
+        private Button _smartPngButton = null!; // every map by Zone/Area; the item index is the map index
         private bool _suppressTileSourceEvents;
         private int _tileSourceMap = -1;                   // map index whose tiles the list shows (-1 = this map)
         private int[]? _sourceAtlasIndices;                // slot -> atlas tile for that other map; null = this map
@@ -806,6 +807,9 @@ namespace Dragon_Radar
             _importCustomTilesetButton = new Button { Text = "Import Custom Tileset (.png)...", AutoSize = true, Margin = new Padding(3, 4, 3, 2) };
             tips.SetToolTip(_importCustomTilesetButton, "Slice a custom PNG into 8x8 tiles (quantized to the BG palette) and add them to this map's VRAM.");
             _importCustomTilesetButton.Click += (_, _) => ImportCustomTilesetPng();
+            _smartPngButton = new Button { Text = "Smart PNG to BG Layers...", AutoSize = true, Margin = new Padding(3, 2, 3, 2) };
+            tips.SetToolTip(_smartPngButton, "Import a PNG image, assign regions to BG0–BG3 with live preview, and apply them to the map.");
+            _smartPngButton.Click += (_, _) => OpenSmartPngImporter();
 
             // ---- collision ----
             _paintCollisionButton = Check("Paint collision", "Click and hold on the map to paint collision. Red cells are where you ARE allowed to walk; anything not red is barred.");
@@ -904,7 +908,8 @@ namespace Dragon_Radar
                 Row(Caption("Preview"), _savedStampPreviewBox),
                 Caption("Tiles from map (Zone / Area)"),
                 _tileSourceCombo,
-                _importCustomTilesetButton);
+                _importCustomTilesetButton,
+                _smartPngButton);
 
             tilesTabPage.Controls.Remove(listView1);
             listView1.Dock = DockStyle.Fill;
@@ -2945,6 +2950,7 @@ namespace Dragon_Radar
             var tiledBtn = new ToolStripDropDownButton("Tiled") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Export or import this map with Tiled (.tmx + .png + tileset)" };
             tiledBtn.DropDownItems.Add("Export Map to Tiled (.tmx + .png)...", null, (_, _) => ExportCurrentMapToTiled());
             tiledBtn.DropDownItems.Add("Import Map from Tiled (.tmx)...", null, (_, _) => ImportCurrentMapFromTiled());
+            tiledBtn.DropDownItems.Add("Smart PNG to BG Layers...", null, (_, _) => OpenSmartPngImporter());
             tiledBtn.DropDownItems.Add(new ToolStripSeparator());
             tiledBtn.DropDownItems.Add("Export Current Map BG0-BG3 PNGs...", null, (_, _) => ExportCurrentMapBgLayers());
             tiledBtn.DropDownItems.Add("Export All Areas (BG0-BG3 PNGs)...", null, (_, _) => ExportAllAreasBgLayers());
@@ -9687,6 +9693,57 @@ namespace Dragon_Radar
             catch (Exception ex)
             {
                 MessageBox.Show("Failed to import Tiled map:\n" + ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void OpenSmartPngImporter()
+        {
+            if (_rom == null || _game == null || _currentEntry == null || _currentMapOffset <= 0)
+            {
+                MessageBox.Show("Open a ROM and select a map first.", "Smart PNG to BG Layers");
+                return;
+            }
+
+            using var dlg = new OpenFileDialog
+            {
+                Title = "Select PNG Image to Import into BG0–BG3",
+                Filter = "PNG Image (*.png)|*.png",
+            };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+            try
+            {
+                using var initialBmp = new Bitmap(dlg.FileName);
+                using var form = new SmartPngImporterForm(initialBmp, _rom, _game.Config, _currentMapOffset);
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+
+                var res = TilesetTable.ImportSmartPngLayers(
+                    _rom,
+                    _game.Config,
+                    _currentMapOffset,
+                    form.ImportedBitmap,
+                    form.LayerAssignments,
+                    form.ClearUnassignedOnTouchedLayers);
+
+                _tileEditors.Clear();
+                _dirty = true;
+                _tileSourceMap = -1;
+                SyncTileSourceBox();
+                RerenderMapView();
+                _currentUsedTilesets = new HashSet<Range>(_currentTilesets.Keys);
+                RefreshTilePaletteForLayer();
+
+                string notes = res.Notes.Count > 0 ? "\n\nNotes:\n- " + string.Join("\n- ", res.Notes) : "";
+                statusLabel.Text = $"Smart PNG import: {res.UpdatedLayers} BG layer(s), {res.UpdatedCells} cell(s), {res.TilesAdded} custom tile(s) (unsaved ROM).";
+                MessageBox.Show(
+                    $"Applied Smart PNG import to {res.UpdatedLayers} BG layer(s) ({res.UpdatedCells} cells, {res.TilesAdded} unique custom tile(s)).{notes}\n\nRemember to save the ROM when ready.",
+                    "Smart PNG Import Complete",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Failed to import Smart PNG:\n" + ex.Message, "Smart PNG Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

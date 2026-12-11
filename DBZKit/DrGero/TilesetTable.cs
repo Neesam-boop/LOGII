@@ -621,6 +621,339 @@ namespace DrGero.Rendering
             return (tileMap.Count, tileMap);
         }
 
+
+        public sealed record SmartPngImportResult(int TilesAdded, int MergedTiles, int UpdatedLayers, int UpdatedCells, List<string> Notes);
+
+        public static int CountFreeVramSlots(ROM rom, int mapOffset)
+        {
+            if (mapOffset <= 0) return 0;
+            bool[] used = new bool[MaxSlots];
+            used[0] = true;
+            int staticCount = ReadAtlasIndices(rom, mapOffset).Length;
+            for (int i = 0; i < Math.Min(staticCount, MaxSlots); i++)
+                used[i] = true;
+            foreach (var seq in ReadAnimatedSequences(rom, mapOffset))
+            {
+                for (int s = seq.VramOffset; s < seq.VramOffset + seq.Frames; s++)
+                {
+                    if (s >= 0 && s < MaxSlots) used[s] = true;
+                }
+            }
+            int free = 0;
+            for (int s = 1; s < MaxSlots; s++)
+                if (!used[s]) free++;
+            return free;
+        }
+
+        /// <summary>
+        /// Imports assigned 8x8 regions of a PNG into BG0..BG3 on <paramref name="mapOffset"/>:
+        /// deduplicates 8x8 tiles (including X/Y flips), quantizes to the game's 256-color BG palette,
+        /// merges closest-matching tiles if needed to fit free VRAM slots, expands target layer grids
+        /// if necessary, and writes each cell's tile ID + flip flags to its assigned BG layer.
+        /// </summary>
+        public static SmartPngImportResult ImportSmartPngLayers(
+            ROM rom,
+            Config.Game game,
+            int mapOffset,
+            Bitmap pngBitmap,
+            int[,] layerAssignment,
+            bool clearUnassignedOnTouchedLayers = false)
+        {
+            if (mapOffset <= 0) throw new ArgumentOutOfRangeException(nameof(mapOffset));
+            int tilesW = layerAssignment.GetLength(0);
+            int tilesH = layerAssignment.GetLength(1);
+            if (tilesW <= 0 || tilesH <= 0)
+                throw new InvalidOperationException("No tile grid to import.");
+
+            Color[] pal = MapRenderer.ReadBGPalette(rom, game);
+            var argbCache = new Dictionary<int, byte>();
+            byte Quantize(Color c)
+            {
+                if (c.A < 128) return 0;
+                int key = c.ToArgb();
+                if (argbCache.TryGetValue(key, out byte cached)) return cached;
+                int bestIdx = 1;
+                int bestDist = int.MaxValue;
+                for (int i = 1; i < pal.Length; i++)
+                {
+                    int dr = c.R - pal[i].R;
+                    int dg = c.G - pal[i].G;
+                    int db = c.B - pal[i].B;
+                    int dist = dr * dr + dg * dg + db * db;
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestIdx = i;
+                        if (dist == 0) break;
+                    }
+                }
+                argbCache[key] = (byte)bestIdx;
+                return (byte)bestIdx;
+            }
+
+            static byte[] Orient(byte[] src, bool fx, bool fy)
+            {
+                if (!fx && !fy) return src;
+                byte[] dst = new byte[64];
+                for (int y = 0; y < 8; y++)
+                {
+                    int sy = fy ? 7 - y : y;
+                    for (int x = 0; x < 8; x++)
+                        dst[y * 8 + x] = src[sy * 8 + (fx ? 7 - x : x)];
+                }
+                return dst;
+            }
+
+            bool[] layerTouched = new bool[4];
+            var tileList = new List<byte[]>();
+            var tileToIdx = new Dictionary<string, (int Idx, int Flags)>();
+            var cellTiles = new (int Idx, int Flags)[tilesW, tilesH];
+
+            for (int ty = 0; ty < tilesH; ty++)
+            {
+                for (int tx = 0; tx < tilesW; tx++)
+                {
+                    cellTiles[tx, ty] = (-1, 0);
+                    int layer = layerAssignment[tx, ty];
+                    if (layer is < 0 or > 3) continue;
+                    layerTouched[layer] = true;
+
+                    byte[] block = new byte[64];
+                    bool anyOpaque = false;
+                    for (int py = 0; py < 8; py++)
+                    {
+                        int sy = ty * 8 + py;
+                        for (int px = 0; px < 8; px++)
+                        {
+                            int sx = tx * 8 + px;
+                            byte idx = (sx < pngBitmap.Width && sy < pngBitmap.Height)
+                                ? Quantize(pngBitmap.GetPixel(sx, sy))
+                                : (byte)0;
+                            block[py * 8 + px] = idx;
+                            if (idx != 0) anyOpaque = true;
+                        }
+                    }
+
+                    if (!anyOpaque) continue;
+
+                    string key = Convert.ToHexString(block);
+                    if (!tileToIdx.TryGetValue(key, out var match))
+                    {
+                        int localIdx = tileList.Count;
+                        tileList.Add(block);
+                        for (int f = 0; f <= 3; f++)
+                        {
+                            bool fx = (f & 1) != 0, fy = (f & 2) != 0;
+                            int oamFlags = (fx ? (1 << 10) : 0) | (fy ? (1 << 11) : 0);
+                            tileToIdx.TryAdd(Convert.ToHexString(Orient(block, fx, fy)), (localIdx, oamFlags));
+                        }
+                        match = (localIdx, 0);
+                    }
+                    cellTiles[tx, ty] = match;
+                }
+            }
+
+            if (!layerTouched.Any(x => x))
+                throw new InvalidOperationException("No regions were assigned to BG0–BG3.");
+
+            // Check free VRAM slots
+            bool[] used = new bool[MaxSlots];
+            used[0] = true;
+            int staticCount = ReadAtlasIndices(rom, mapOffset).Length;
+            for (int i = 0; i < Math.Min(staticCount, MaxSlots); i++)
+                used[i] = true;
+            foreach (var seq in ReadAnimatedSequences(rom, mapOffset))
+            {
+                for (int s = seq.VramOffset; s < seq.VramOffset + seq.Frames; s++)
+                {
+                    if (s >= 0 && s < MaxSlots) used[s] = true;
+                }
+            }
+
+            var freeSlots = new List<int>();
+            for (int s = MaxSlots - 1; s >= 1; s--)
+                if (!used[s]) freeSlots.Add(s);
+
+            if (tileList.Count > 0 && freeSlots.Count == 0)
+                throw new InvalidOperationException("This map has no free VRAM tile slots left (all 1024 slots are used).");
+
+            var notes = new List<string>();
+            int mergedTiles = 0;
+
+            if (tileList.Count > freeSlots.Count)
+            {
+                int originalCount = tileList.Count;
+                int[] counts = new int[tileList.Count];
+                for (int ty = 0; ty < tilesH; ty++)
+                    for (int tx = 0; tx < tilesW; tx++)
+                        if (cellTiles[tx, ty].Idx >= 0) counts[cellTiles[tx, ty].Idx]++;
+
+                var keepOrder = Enumerable.Range(0, tileList.Count)
+                    .OrderByDescending(i => counts[i])
+                    .Take(freeSlots.Count)
+                    .ToList();
+                var remap = new int[tileList.Count];
+                var keptTiles = new List<byte[]>(freeSlots.Count);
+                for (int k = 0; k < keepOrder.Count; k++)
+                {
+                    remap[keepOrder[k]] = k;
+                    keptTiles.Add(tileList[keepOrder[k]]);
+                }
+                var keptSet = new HashSet<int>(keepOrder);
+                for (int i = 0; i < tileList.Count; i++)
+                {
+                    if (keptSet.Contains(i)) continue;
+                    byte[] a = tileList[i];
+                    int bestK = 0;
+                    long bestErr = long.MaxValue;
+                    for (int k = 0; k < keptTiles.Count; k++)
+                    {
+                        byte[] b = keptTiles[k];
+                        long err = 0;
+                        for (int p = 0; p < 64; p++)
+                        {
+                            if (a[p] == b[p]) continue;
+                            Color ca = pal[a[p]], cb = pal[b[p]];
+                            int dr = ca.R - cb.R, dg = ca.G - cb.G, db = ca.B - cb.B;
+                            err += dr * dr + dg * dg + db * db;
+                            if (err >= bestErr) break;
+                        }
+                        if (err < bestErr) { bestErr = err; bestK = k; }
+                    }
+                    remap[i] = bestK;
+                }
+                for (int ty = 0; ty < tilesH; ty++)
+                    for (int tx = 0; tx < tilesW; tx++)
+                        if (cellTiles[tx, ty].Idx >= 0)
+                            cellTiles[tx, ty] = (remap[cellTiles[tx, ty].Idx], cellTiles[tx, ty].Flags);
+                tileList = keptTiles;
+                mergedTiles = originalCount - keptTiles.Count;
+                notes.Add($"Merged {mergedTiles} similar 8x8 tile(s) so all {originalCount} unique tiles fit into the {freeSlots.Count} free VRAM slots.");
+            }
+
+            int[] idxToVramSlot = Array.Empty<int>();
+            if (tileList.Count > 0)
+            {
+                var chosen = freeSlots.Take(tileList.Count).OrderBy(s => s).ToList();
+                var runs = new List<(int Start, int Count)>();
+                int runStart = chosen[0], runCount = 1;
+                for (int i = 1; i < chosen.Count; i++)
+                {
+                    if (chosen[i] == runStart + runCount && runCount < 255)
+                    {
+                        runCount++;
+                    }
+                    else
+                    {
+                        runs.Add((runStart, runCount));
+                        runStart = chosen[i];
+                        runCount = 1;
+                    }
+                }
+                runs.Add((runStart, runCount));
+
+                rom.PushPosition(mapOffset + 0x0C);
+                int oldSeqCount = rom.ReadInt();
+                int oldSeqList = rom.ReadPointer();
+                rom.PopPosition();
+                var seqPtrs = new List<byte>(oldSeqCount > 0 && oldSeqList > 0 ? rom.ReadBytesAt(oldSeqList, oldSeqCount * 4) : Array.Empty<byte>());
+
+                idxToVramSlot = new int[tileList.Count];
+                int tileCursor = 0;
+                int addedSeqs = 0;
+
+                foreach (var (start, count) in runs)
+                {
+                    byte[] rawTiles = new byte[count * 64];
+                    for (int i = 0; i < count; i++)
+                    {
+                        Buffer.BlockCopy(tileList[tileCursor], 0, rawTiles, i * 64, 64);
+                        idxToVramSlot[tileCursor] = start + i;
+                        tileCursor++;
+                    }
+
+                    byte[] stream = Engine.FrameImport.CompressLiteral(rawTiles);
+                    byte[] stripBlob = new byte[4 + stream.Length];
+                    BitConverter.GetBytes(rawTiles.Length).CopyTo(stripBlob, 0);
+                    stream.CopyTo(stripBlob, 4);
+                    int stripAddr = rom.AllocateFreeSpace(stripBlob.Length);
+                    rom.WriteBytesAt(stripAddr, stripBlob);
+
+                    byte[] seqStruct = new byte[8];
+                    seqStruct[0] = 1;
+                    seqStruct[1] = (byte)count;
+                    BitConverter.GetBytes((ushort)start).CopyTo(seqStruct, 2);
+                    BitConverter.GetBytes(0x08000000 | stripAddr).CopyTo(seqStruct, 4);
+                    int seqAddr = rom.AllocateFreeSpace(seqStruct.Length);
+                    rom.WriteBytesAt(seqAddr, seqStruct);
+
+                    seqPtrs.AddRange(BitConverter.GetBytes(0x08000000 | seqAddr));
+                    addedSeqs++;
+                }
+
+                int newSeqList = rom.AllocateFreeSpace(seqPtrs.Count);
+                rom.WriteBytesAt(newSeqList, seqPtrs.ToArray());
+                rom.PatchInt32(mapOffset + 0x0C, oldSeqCount + addedSeqs);
+                rom.PatchInt32(mapOffset + 0x10, 0x08000000 | newSeqList);
+            }
+
+            int needCols = Math.Max(1, (tilesW + 31) / 32);
+            int needRows = Math.Max(1, (tilesH + 31) / 32);
+            int updatedLayers = 0;
+            int updatedCells = 0;
+
+            for (int l = 0; l < 4; l++)
+            {
+                if (!layerTouched[l]) continue;
+
+                rom.PushPosition(mapOffset + 0x14 + l * 4);
+                int layerAddr = rom.ReadPointer();
+                rom.PopPosition();
+
+                var testEditor = TileLayerEditor.Open(rom, layerAddr, game);
+                if (testEditor == null)
+                {
+                    notes.Add($"Skipped BG{l}: this layer is empty or uses a special non-tiled format in the ROM.");
+                    continue;
+                }
+
+                EnsureLayerGrid(rom, game, mapOffset, l, needCols, needRows);
+                rom.PushPosition(mapOffset + 0x14 + l * 4);
+                int newLayerAddr = rom.ReadPointer();
+                rom.PopPosition();
+                var editor = TileLayerEditor.Open(rom, newLayerAddr, game);
+                if (editor == null) continue;
+
+                int layerCells = 0;
+                for (int ty = 0; ty < tilesH; ty++)
+                {
+                    for (int tx = 0; tx < tilesW; tx++)
+                    {
+                        bool isAssignedHere = layerAssignment[tx, ty] == l;
+                        if (!isAssignedHere && !clearUnassignedOnTouchedLayers) continue;
+
+                        ushort entry = 0;
+                        if (isAssignedHere && cellTiles[tx, ty].Idx >= 0)
+                        {
+                            int slot = idxToVramSlot[cellTiles[tx, ty].Idx];
+                            entry = (ushort)((slot & 0x3FF) | cellTiles[tx, ty].Flags);
+                        }
+
+                        if (editor.SetTile(tx * 8, ty * 8, entry))
+                            layerCells++;
+                    }
+                }
+
+                if (layerCells > 0)
+                {
+                    updatedLayers++;
+                    updatedCells += layerCells;
+                }
+            }
+
+            return new SmartPngImportResult(tileList.Count, mergedTiles, updatedLayers, updatedCells, notes);
+        }
+
         // Animated tile sequences (map +0xC count, +0x10 pointer array) are uploaded at their own
         // vramOffset..vramOffset+frames-1 tile ids -- see MapRenderer.DrawTileset.
         public static List<(int VramOffset, int Frames, int FirstStripPtr)> ReadAnimatedSequences(ROM rom, int mapOffset)
