@@ -39,6 +39,14 @@ namespace Legacy
 
 
 
+            if (romPath == null || kind == null || fieldText == null || !File.Exists(romPath)
+                || !int.TryParse(fieldText.Replace("0x", "", StringComparison.OrdinalIgnoreCase), System.Globalization.NumberStyles.HexNumber, null, out int field))
+            {
+                MessageBox.Show("--micro-edit needs --rom=<existing file>, --kind=<trigger|object|npc|enemy|dialog|script> and --field=0x<offset>.", "Legacy");
+                return;
+            }
+
+            var rom = ROM.FromFile(romPath);
             var form = CreateEditorForm(rom, kind, field, title, layoutOffset, condField, args.Contains("--dialogue"), Arg("--focus"), () => File.WriteAllBytes(romPath, rom.ToArray()));
             if (form != null)
                 Application.Run(form);
@@ -162,14 +170,6 @@ namespace Legacy
                 return text;
             }
 
-            if (romPath == null || kind == null || fieldText == null || !File.Exists(romPath)
-                || !int.TryParse(fieldText.Replace("0x", "", StringComparison.OrdinalIgnoreCase), System.Globalization.NumberStyles.HexNumber, null, out int field))
-            {
-                MessageBox.Show("--micro-edit needs --rom=<existing file>, --kind=<trigger|object|npc|enemy|dialog|script> and --field=0x<offset>.", "Legacy");
-                return;
-            }
-
-            var rom = ROM.FromFile(romPath);
             var steps = new List<PayloadEditorForm.Step>();
             string? warning = null;
             bool rawScript;
